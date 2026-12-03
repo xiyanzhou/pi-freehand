@@ -1,6 +1,6 @@
 /**
  * Unit tests for append-only JSONL transcript management, range replacement,
- * sidecar signature preservation, pairing validation, image loading, and revert.
+ * sidecar signature preservation, pairing validation, image loading, turn trailers, and revert.
  */
 
 import assert from "node:assert/strict";
@@ -10,13 +10,8 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, ToolResultMessage, UserMessage } from "@earendil-works/pi-ai";
-import {
-	coalesceConsecutiveUserMessages,
-	sha256,
-	TranscriptManager,
-} from "../extensions/transcript.ts";
+import { coalesceConsecutiveUserMessages, sha256, TranscriptManager } from "../extensions/transcript.ts";
 
-/** Minimal valid 1x1 PNG buffer for image loading tests. */
 const TINY_PNG = Buffer.from(
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=",
 	"base64",
@@ -45,8 +40,8 @@ function makeAssistantToolCall(callId: string, command: string, ts = 2_000): Ass
 			},
 		],
 		api: "anthropic-messages",
-		provider: "anthropic",
-		model: "claude-opus-5-5",
+		provider: "provider-a",
+		model: "test-model",
 		usage: {
 			input: 100,
 			output: 50,
@@ -72,54 +67,48 @@ function makeToolResult(callId: string, output: string, ts = 3_000): ToolResultM
 }
 
 describe("TranscriptManager (append-only JSONL + range replacement)", () => {
-	it("appends JSONL incrementally and strips opaque signatures from disk while restoring them in memory", () => {
+	it("appends compact JSONL without signatures/usage/isError:false and restores them in memory", () => {
 		const root = makeTempDir();
 		try {
-			const mgr = new TranscriptManager({ sessionDir: join(root, "s1"), sessionId: "s1", cwd: root });
-			const u1 = makeUser("Fix the bug", 1000);
-			const a1 = makeAssistantToolCall("call_1", "npm test", 2000);
-			const t1 = makeToolResult("call_1", "1 failing test", 3000);
-
-			mgr.appendMessages([u1, a1, t1]);
+			const mgr = new TranscriptManager({ sessionDir: join(root, "s1"), cwd: root });
+			mgr.appendMessages([
+				makeUser("Fix the bug", 1000),
+				makeAssistantToolCall("call_1", "npm test", 2000),
+				makeToolResult("call_1", "1 failing test", 3000),
+			]);
 			mgr.markAccepted();
 			mgr.saveState();
 
-			// Verify transcript.jsonl is compact JSONL without opaque thinking/thought signatures or usage spam.
 			const rawDisk = readFileSync(mgr.transcriptPath, "utf8");
 			const lines = rawDisk.trim().split("\n");
 			assert.equal(lines.length, 3);
 			assert.equal(rawDisk.includes("opaque_sig_abc123"), false);
 			assert.equal(rawDisk.includes("thought_sig_xyz"), false);
 			assert.equal(rawDisk.includes("cacheRead"), false);
+			assert.equal(rawDisk.includes('"isError":false'), false);
+			// Single-text toolResult unwraps cleanly to a compact string on disk.
+			assert.equal((JSON.parse(lines[2]!) as { content: unknown }).content, "1 failing test");
 
-			const parsed0 = JSON.parse(lines[0]!) as { id: number; role: string };
-			assert.equal(parsed0.id, 0);
-			assert.equal(parsed0.role, "user");
-
-			// Verify rehydrated messages restore exact provider signatures for prompt-cache & reasoning continuity.
 			const active = mgr.getActiveMessages();
 			assert.equal(active.length, 3);
 			const restoredAssistant = active[1] as AssistantMessage;
-			assert.equal(restoredAssistant.role, "assistant");
 			const thinkingBlock = restoredAssistant.content[0];
 			assert.equal(thinkingBlock?.type, "thinking");
-			if (thinkingBlock?.type === "thinking") {
-				assert.equal(thinkingBlock.thinkingSignature, "opaque_sig_abc123");
-			}
+			if (thinkingBlock?.type === "thinking") assert.equal(thinkingBlock.thinkingSignature, "opaque_sig_abc123");
 			const toolBlock = restoredAssistant.content[2];
 			assert.equal(toolBlock?.type, "toolCall");
-			if (toolBlock?.type === "toolCall") {
-				assert.equal(toolBlock.thoughtSignature, "thought_sig_xyz");
-			}
+			if (toolBlock?.type === "toolCall") assert.equal(toolBlock.thoughtSignature, "thought_sig_xyz");
+			// Rehydrated toolResult restores array content cleanly.
+			assert.deepEqual((active[2] as ToolResultMessage).content, [{ type: "text", text: "1 failing test" }]);
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
 	});
 
-	it("applies append-only range replacement without rewriting the earlier file prefix", () => {
+	it("applies append-only range replacement without rewriting earlier prefix and supports chained drops", () => {
 		const root = makeTempDir();
 		try {
-			const mgr = new TranscriptManager({ sessionDir: join(root, "s2"), sessionId: "s2", cwd: root });
+			const mgr = new TranscriptManager({ sessionDir: join(root, "s2"), cwd: root });
 			mgr.appendMessages([
 				makeUser("Initial task", 1000),
 				makeAssistantToolCall("call_1", "cat noisy.log", 2000),
@@ -133,28 +122,25 @@ describe("TranscriptManager (append-only JSONL + range replacement)", () => {
 			const prefixBefore = readFileSync(mgr.transcriptPath);
 			const prefixHashBefore = sha256(prefixBefore);
 
-			// Model appends one line replacing noisy entries [1, 2] with a short summary.
 			appendFileSync(
 				mgr.transcriptPath,
 				`${JSON.stringify({ replaces: [1, 2], role: "user", content: "Inspected noisy.log: found timeout bug." })}\n`,
 				"utf8",
 			);
 
-			const res = mgr.detectAndApplyEdits("mid-turn");
+			const res = mgr.detectAndApplyEdits();
 			assert.equal(res.changed, true);
 			assert.ok(res.applied);
 			assert.equal(res.applied.mode, "append");
 			assert.equal(res.applied.itemsBefore, 5);
 			assert.equal(res.applied.itemsAfter, 4);
 			assert.deepEqual(res.applied.ranges, [[1, 2]]);
-			assert.equal(res.applied.patchIds.length, 1);
 			assert.ok(res.applied.tokensAfterEst !== null && res.applied.tokensAfterEst < 10_000);
 
-			// Confirm prefix bytes [0..prefixBefore.length) were NEVER rewritten!
+			// Prefix bytes [0..prefixBefore.length) must NEVER be rewritten.
 			const diskAfter = readFileSync(mgr.transcriptPath);
 			assert.equal(sha256(diskAfter.subarray(0, prefixBefore.length)), prefixHashBefore);
 
-			// Confirm active entries reflect the replacement at the exact original position.
 			const entries = mgr.getActiveEntries();
 			assert.deepEqual(
 				entries.map((e) => e.record.role),
@@ -162,10 +148,11 @@ describe("TranscriptManager (append-only JSONL + range replacement)", () => {
 			);
 			assert.equal((entries[1]!.message as UserMessage).content, "Inspected noisy.log: found timeout bug.");
 
-			// Verify chained replacement targeting the newly stamped patch ID!
-			const patchId = res.applied.patchIds[0]!;
+			// Read the stamped patch ID from transcript.jsonl and drop it in a chained replacement.
+			const lastDiskLine = diskAfter.toString("utf8").trim().split("\n").at(-1)!;
+			const patchId = (JSON.parse(lastDiskLine) as { id: number }).id;
 			appendFileSync(mgr.transcriptPath, `${JSON.stringify({ replaces: [patchId, patchId] })}\n`, "utf8");
-			const dropRes = mgr.detectAndApplyEdits("before-call");
+			const dropRes = mgr.detectAndApplyEdits();
 			assert.equal(dropRes.changed, true);
 			assert.equal(mgr.getActiveEntries().length, 3);
 		} finally {
@@ -176,7 +163,7 @@ describe("TranscriptManager (append-only JSONL + range replacement)", () => {
 	it("supports single-entry toolResult shorthand preserving toolCallId and toolName automatically", () => {
 		const root = makeTempDir();
 		try {
-			const mgr = new TranscriptManager({ sessionDir: join(root, "s3"), sessionId: "s3", cwd: root });
+			const mgr = new TranscriptManager({ sessionDir: join(root, "s3"), cwd: root });
 			mgr.appendMessages([
 				makeUser("Run build", 1000),
 				makeAssistantToolCall("call_build", "npm run build", 2000),
@@ -184,14 +171,13 @@ describe("TranscriptManager (append-only JSONL + range replacement)", () => {
 			]);
 			mgr.markAccepted();
 
-			// Model trims ONLY entry #2 without repeating role/toolCallId/toolName.
 			appendFileSync(
 				mgr.transcriptPath,
 				`${JSON.stringify({ replaces: [2, 2], content: "Build succeeded (0 warnings)." })}\n`,
 				"utf8",
 			);
 
-			const res = mgr.detectAndApplyEdits("mid-turn");
+			const res = mgr.detectAndApplyEdits();
 			assert.equal(res.changed, true);
 			const active = mgr.getActiveMessages();
 			assert.equal(active.length, 3);
@@ -205,10 +191,10 @@ describe("TranscriptManager (append-only JSONL + range replacement)", () => {
 		}
 	});
 
-	it("rejects patches that break toolCall/toolResult pairing and truncates only the invalid appended tail", () => {
+	it("rejects patches breaking tool pairing and truncates only the invalid appended tail", () => {
 		const root = makeTempDir();
 		try {
-			const mgr = new TranscriptManager({ sessionDir: join(root, "s4"), sessionId: "s4", cwd: root });
+			const mgr = new TranscriptManager({ sessionDir: join(root, "s4"), cwd: root });
 			mgr.appendMessages([
 				makeUser("Check repo", 1000),
 				makeAssistantToolCall("call_99", "git status", 2000),
@@ -217,13 +203,11 @@ describe("TranscriptManager (append-only JSONL + range replacement)", () => {
 			mgr.markAccepted();
 			const originalDisk = readFileSync(mgr.transcriptPath, "utf8");
 
-			// Attempt to drop ONLY the toolResult (#2) while leaving its assistant toolCall (#1) dangling.
 			appendFileSync(mgr.transcriptPath, `${JSON.stringify({ replaces: [2, 2] })}\n`, "utf8");
 
-			const res = mgr.detectAndApplyEdits("mid-turn");
+			const res = mgr.detectAndApplyEdits();
 			assert.equal(res.changed, false);
-			assert.ok(res.errorNote && res.errorNote.includes("unpaired toolCall call_99"));
-			// Disk file must be cleanly restored to the exact valid prefix.
+			assert.ok(res.errorNote?.includes("unpaired toolCall call_99"));
 			assert.equal(readFileSync(mgr.transcriptPath, "utf8"), originalDisk);
 			assert.equal(mgr.getActiveMessages().length, 3);
 		} finally {
@@ -231,13 +215,12 @@ describe("TranscriptManager (append-only JSONL + range replacement)", () => {
 		}
 	});
 
-	it("loads images via local path shorthand and detects viewed-image edits", () => {
+	it("loads images via local path shorthand and reports addedImages", () => {
 		const root = makeTempDir();
 		try {
-			const imgPath = join(root, "chart.png");
-			writeFileSync(imgPath, TINY_PNG);
+			writeFileSync(join(root, "chart.png"), TINY_PNG);
 
-			const mgr = new TranscriptManager({ sessionDir: join(root, "s5"), sessionId: "s5", cwd: root });
+			const mgr = new TranscriptManager({ sessionDir: join(root, "s5"), cwd: root });
 			mgr.appendMessages([makeUser("Inspect chart.png", 1000)]);
 			mgr.markAccepted();
 
@@ -247,15 +230,12 @@ describe("TranscriptManager (append-only JSONL + range replacement)", () => {
 				"utf8",
 			);
 
-			const res = mgr.detectAndApplyEdits("mid-turn");
+			const res = mgr.detectAndApplyEdits();
 			assert.equal(res.changed, true);
-			assert.ok(res.applied?.viewedImages && res.applied.viewedImages.length === 1);
-			assert.equal(res.applied.viewedImages[0]?.width, 1);
-			assert.equal(res.applied.viewedImages[0]?.height, 1);
+			assert.equal(res.applied?.addedImages, 1);
 
-			// Verify provider-facing messages contain Pi native ImageContent.
 			const msgs = mgr.getActiveMessages();
-			assert.equal(msgs.length, 1); // Coalesced consecutive user messages!
+			assert.equal(msgs.length, 1); // Coalesced consecutive user messages
 			const content = (msgs[0] as UserMessage).content;
 			assert.ok(Array.isArray(content));
 			const imgBlock = content.find((b) => b.type === "image");
@@ -267,22 +247,53 @@ describe("TranscriptManager (append-only JSONL + range replacement)", () => {
 		}
 	});
 
-	it("reverts cleanly to transcript.last_good.json and survives resume reload", () => {
+	it("attaches meter trailer directly onto last toolResult on tool turns and skips excludeFromContext bashExecution", () => {
+		const root = makeTempDir();
+		try {
+			const mgr = new TranscriptManager({ sessionDir: join(root, "s-turn"), cwd: root });
+			const u1 = makeUser("Run check", 1000);
+			const privateBash = {
+				role: "bashExecution",
+				command: "secret-cmd",
+				output: "secret-out",
+				exitCode: 0,
+				cancelled: false,
+				truncated: false,
+				excludeFromContext: true,
+				timestamp: 1500,
+			} as unknown as AgentMessage;
+			mgr.syncWithSourceMessages([u1, privateBash]);
+			assert.equal(mgr.getActiveMessages().length, 1);
+
+			const a1 = makeAssistantToolCall("c1", "ls", 2000);
+			const t1 = makeToolResult("c1", "file.txt", 3000);
+			mgr.appendTurn(a1, [t1], "[m] t1 ctx 500/200k tot 500/50 0.1m");
+
+			// Should be 3 messages (u1, a1, t1_with_meter) — NO extra synthetic user message!
+			const msgs = mgr.getActiveMessages();
+			assert.equal(msgs.length, 3);
+			assert.equal(msgs[2]?.role, "toolResult");
+			const text = ((msgs[2] as ToolResultMessage).content[0] as { text: string }).text;
+			assert.equal(text, "file.txt\n[m] t1 ctx 500/200k tot 500/50 0.1m");
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("reverts cleanly to last_good.json and survives resume reload", () => {
 		const root = makeTempDir();
 		try {
 			const sessionDir = join(root, "s6");
-			const mgr = new TranscriptManager({ sessionDir, sessionId: "s6", cwd: root });
+			const mgr = new TranscriptManager({ sessionDir, cwd: root });
 			mgr.appendMessages([makeUser("Step 1", 1000), makeAssistantToolCall("c1", "ls", 2000), makeToolResult("c1", "ok", 3000)]);
 			mgr.markAccepted();
 			mgr.saveState();
 
-			// Apply a valid edit (drop [1, 2]).
 			appendFileSync(mgr.transcriptPath, `${JSON.stringify({ replaces: [1, 2], role: "user", content: "Done ls" })}\n`, "utf8");
-			assert.equal(mgr.detectAndApplyEdits("mid-turn").changed, true);
+			assert.equal(mgr.detectAndApplyEdits().changed, true);
 			assert.equal(mgr.meta.editedPending, true);
 			assert.equal(mgr.getActiveEntries().length, 2);
 
-			// Simulate API rejection -> revert to last good snapshot.
 			const reverted = mgr.revertToLastGood("HTTP 400 validation failure");
 			assert.ok(reverted);
 			assert.equal(reverted.itemsRestored, 3);
@@ -290,8 +301,7 @@ describe("TranscriptManager (append-only JSONL + range replacement)", () => {
 			assert.equal(mgr.meta.transcriptReverts, 1);
 			assert.equal(mgr.getActiveEntries().length, 3);
 
-			// Simulate process restart / session resume.
-			const resumed = new TranscriptManager({ sessionDir, sessionId: "s6", cwd: root });
+			const resumed = new TranscriptManager({ sessionDir, cwd: root });
 			assert.equal(resumed.loadExistingState(), true);
 			assert.equal(resumed.getActiveEntries().length, 3);
 			assert.equal(resumed.meta.transcriptReverts, 1);
@@ -305,11 +315,11 @@ describe("TranscriptManager (append-only JSONL + range replacement)", () => {
 			makeUser("Prompt 1", 1),
 			makeAssistantToolCall("c1", "echo hi", 2),
 			makeToolResult("c1", "hi", 3),
-			makeUser("[harness] turn 1 | ctx 500", 4),
+			makeUser("[m] t1 ctx 500 tot 500/50 0.1m", 4),
 			makeUser("Prompt 2", 5),
 		];
 		const merged = coalesceConsecutiveUserMessages(messages);
 		assert.equal(merged.length, 4);
-		assert.equal((merged[3] as UserMessage).content, "[harness] turn 1 | ctx 500\n\nPrompt 2");
+		assert.equal((merged[3] as UserMessage).content, "[m] t1 ctx 500 tot 500/50 0.1m\n\nPrompt 2");
 	});
 });

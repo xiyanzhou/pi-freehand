@@ -21,7 +21,6 @@ interface MockHarness {
 	entries: Array<{ type: string; customType?: string; data?: unknown }>;
 	notifications: Array<{ message: string; level: string }>;
 	statuses: Map<string, string | undefined>;
-	widgets: Map<string, unknown>;
 	footerFactory: unknown;
 	pi: any;
 	ctx: any;
@@ -37,7 +36,6 @@ function createMockHarness(cwd: string, sessionId: string): MockHarness {
 	const entries: Array<{ type: string; customType?: string; data?: unknown }> = [];
 	const notifications: Array<{ message: string; level: string }> = [];
 	const statuses = new Map<string, string | undefined>();
-	const widgets = new Map<string, unknown>();
 	let footerFactory: unknown;
 	let activeTools = ["read", "bash", "edit", "write"];
 	const allTools = ["read", "bash", "edit", "write", "grep", "find", "ls"].map((name) => ({ name }));
@@ -82,8 +80,8 @@ function createMockHarness(cwd: string, sessionId: string): MockHarness {
 		hasUI: true,
 		isProjectTrusted: () => false,
 		model: {
-			id: "claude-opus-5-5",
-			provider: "anthropic",
+			id: "test-model",
+			provider: "provider-a",
 			api: "anthropic-messages",
 			contextWindow: 200_000,
 		},
@@ -106,9 +104,6 @@ function createMockHarness(cwd: string, sessionId: string): MockHarness {
 			setStatus(key: string, val: string | undefined) {
 				statuses.set(key, val);
 			},
-			setWidget(key: string, val: unknown) {
-				widgets.set(key, val);
-			},
 			setFooter(factory: unknown) {
 				footerFactory = factory;
 			},
@@ -130,7 +125,6 @@ function createMockHarness(cwd: string, sessionId: string): MockHarness {
 		entries,
 		notifications,
 		statuses,
-		widgets,
 		get footerFactory() {
 			return footerFactory;
 		},
@@ -152,7 +146,7 @@ function createMockHarness(cwd: string, sessionId: string): MockHarness {
 }
 
 describe("pi-freehand extension lifecycle", () => {
-	it("activates single built-in bash tool, injects minimalist prompt, handles mid-turn JSONL patch, and appends cache-split meter", async () => {
+	it("activates single bash tool, injects general-purpose prompt, applies mid-turn patch, and attaches compact [m] meter to toolResult", async () => {
 		const root = mkdtempSync(join(tmpdir(), "pi-freehand-ext-"));
 		const prevAgentDir = process.env.PI_CODING_AGENT_DIR;
 		process.env.PI_CODING_AGENT_DIR = join(root, "agent-dir");
@@ -161,13 +155,10 @@ describe("pi-freehand extension lifecycle", () => {
 			const h = createMockHarness(root, "lifecycle-session-1");
 			await h.emit("session_start", { type: "session_start", reason: "startup" });
 
-			// Only Pi's native bash tool should be active, with unified Freehand footer replacing default bars!
 			assert.deepEqual(h.activeTools, ["bash"]);
 			assert.equal(typeof h.footerFactory, "function");
 			assert.equal(h.statuses.get("freehand"), undefined);
-			assert.equal(h.widgets.get("freehand-meter"), undefined);
 
-			// before_agent_start returns the ~200-word Freehand system prompt.
 			const startRes = await h.emit("before_agent_start", {
 				type: "before_agent_start",
 				messageType: "user",
@@ -176,39 +167,41 @@ describe("pi-freehand extension lifecycle", () => {
 				systemPromptOptions: { contextFiles: [] },
 			});
 			assert.ok(typeof startRes?.systemPrompt === "string");
+			assert.equal(/coding agent/i.test(startRes.systemPrompt), false);
 			assert.ok(startRes.systemPrompt.includes("Tool: bash."));
 			assert.ok(startRes.systemPrompt.includes("transcript.jsonl"));
 
-			// Extract transcript path from prompt and confirm it exists.
-			const match = /editable context log is ([^\s]+transcript\.jsonl)/.exec(startRes.systemPrompt);
+			const match = /line\): ([^\s]+transcript\.jsonl)/.exec(startRes.systemPrompt);
 			assert.ok(match);
 			const transcriptPath = match[1]!;
 			assert.equal(existsSync(transcriptPath), true);
 
-			// Turn 1 context event ingests U1.
 			const u1: UserMessage = { role: "user", content: "Fix tests", timestamp: 1000 };
 			const ctx1 = await h.emit("context", { type: "context", messages: [u1] });
 			assert.equal(ctx1.messages.length, 1);
 
-			// tool_call applies default timeout on Pi's built-in bash when omitted.
-			const bashEvent = { type: "tool_call", toolName: "bash", toolCallId: "c1", input: { command: "npm test" } as { command: string; timeout?: number } };
+			const bashEvent = {
+				type: "tool_call",
+				toolName: "bash",
+				toolCallId: "c1",
+				input: { command: "npm test" } as { command: string; timeout?: number },
+			};
 			await h.emit("tool_call", bashEvent);
 			assert.equal(bashEvent.input.timeout, 120);
 
-			// Simulate model appending a range-replacement edit during bash!
+			// Model appends a range-replacement edit during bash.
 			appendFileSync(
 				transcriptPath,
 				`${JSON.stringify({ replaces: [0, 0], role: "user", content: "Fix failing unit tests" })}\n`,
 				"utf8",
 			);
 
-			// Turn 1 ends with usage including both cacheRead and cacheWrite.
 			const a1: AssistantMessage = {
 				role: "assistant",
 				content: [{ type: "toolCall", id: "c1", name: "bash", arguments: { command: "npm test" } }],
 				api: "anthropic-messages",
-				provider: "anthropic",
-				model: "claude-opus-5-5",
+				provider: "provider-a",
+				model: "test-model",
 				usage: {
 					input: 200,
 					cacheRead: 10_000,
@@ -230,22 +223,19 @@ describe("pi-freehand extension lifecycle", () => {
 			};
 			await h.emit("turn_end", { type: "turn_end", turnIndex: 0, message: a1, toolResults: [t1] });
 
-			// Turn 2 context should contain the edited U1 + A1 + T1 + combined harness note & cache-split meter!
+			// Turn 2 context: 3 messages (edited U1 + A1 + T1 with inline edit note & compact [m] meter — no extra user turn!).
 			const ctx2 = await h.emit("context", { type: "context", messages: [u1, a1, t1] });
-			assert.equal(ctx2.messages.length, 4);
+			assert.equal(ctx2.messages.length, 3);
 			assert.equal((ctx2.messages[0] as UserMessage).content, "Fix failing unit tests");
-			const meterMsg = (ctx2.messages[3] as UserMessage).content as string;
-			assert.ok(meterMsg.includes("[harness] applied transcript edit"));
-			assert.ok(meterMsg.includes("cache_read 10,000"));
-			assert.ok(meterMsg.includes("cache_write 1,500"));
+			const toolText = ((ctx2.messages[2] as ToolResultMessage).content[0] as { text: string }).text;
+			assert.ok(toolText.startsWith("FAIL\n"));
+			assert.ok(toolText.includes("[m] edit [0..0]"));
+			assert.ok(toolText.includes("r10k w1.5k u200"));
 
 			// Suppresses automatic threshold & overflow compaction by default, while allowing manual /compact.
-			const thresholdComp = await h.emit("session_before_compact", { reason: "threshold" });
-			assert.deepEqual(thresholdComp, { cancel: true });
-			const overflowComp = await h.emit("session_before_compact", { reason: "overflow" });
-			assert.deepEqual(overflowComp, { cancel: true });
-			const manualComp = await h.emit("session_before_compact", { reason: "manual" });
-			assert.equal(manualComp, undefined);
+			assert.deepEqual(await h.emit("session_before_compact", { reason: "threshold" }), { cancel: true });
+			assert.deepEqual(await h.emit("session_before_compact", { reason: "overflow" }), { cancel: true });
+			assert.equal(await h.emit("session_before_compact", { reason: "manual" }), undefined);
 
 			// Toggling Freehand OFF restores Pi's original tool set and default footer.
 			const cmd = h.commands.get("freehand");
@@ -272,7 +262,6 @@ describe("pi-freehand extension lifecycle", () => {
 			await hOff.emit("session_start", { type: "session_start", reason: "startup" });
 			assert.deepEqual(hOff.activeTools, ["read", "bash", "edit", "write"]);
 
-			// Now test auto-revert when an API error happens right after an unverified transcript edit.
 			const h = createMockHarness(root, "revert-session");
 			await h.emit("session_start", { type: "session_start", reason: "startup" });
 			const u1: UserMessage = { role: "user", content: "Original prompt", timestamp: 1000 };
@@ -283,15 +272,14 @@ describe("pi-freehand extension lifecycle", () => {
 				messageType: "user",
 				systemPromptOptions: {},
 			});
-			const transcriptPath = /editable context log is ([^\s]+transcript\.jsonl)/.exec(startRes.systemPrompt)![1]!;
+			const transcriptPath = /line\): ([^\s]+transcript\.jsonl)/.exec(startRes.systemPrompt)![1]!;
 
-			// Valid first turn establishes transcript.last_good.json.
 			const aOk: AssistantMessage = {
 				role: "assistant",
 				content: [{ type: "text", text: "Done." }],
 				api: "anthropic-messages",
-				provider: "anthropic",
-				model: "claude-opus-5-5",
+				provider: "provider-a",
+				model: "test-model",
 				usage: {
 					input: 50,
 					cacheRead: 0,
@@ -305,7 +293,6 @@ describe("pi-freehand extension lifecycle", () => {
 			};
 			await h.emit("turn_end", { type: "turn_end", turnIndex: 0, message: aOk, toolResults: [] });
 
-			// Append an edit before next turn.
 			appendFileSync(
 				transcriptPath,
 				`${JSON.stringify({ replaces: [0, 0], role: "user", content: "Edited prompt" })}\n`,
@@ -314,7 +301,6 @@ describe("pi-freehand extension lifecycle", () => {
 			const ctxAfterEdit = await h.emit("context", { type: "context", messages: [u1, aOk] });
 			assert.equal((ctxAfterEdit.messages[0] as UserMessage).content, "Edited prompt");
 
-			// Provider rejects the edited transcript with stopReason: "error".
 			const aErr: AssistantMessage = {
 				...aOk,
 				stopReason: "error",
@@ -323,7 +309,6 @@ describe("pi-freehand extension lifecycle", () => {
 			};
 			await h.emit("turn_end", { type: "turn_end", turnIndex: 1, message: aErr, toolResults: [] });
 
-			// Next context must be automatically reverted back to "Original prompt"!
 			const ctxReverted = await h.emit("context", { type: "context", messages: [u1, aOk, aErr] });
 			assert.equal((ctxReverted.messages[0] as UserMessage).content, "Original prompt");
 			assert.ok(h.entries.some((e) => e.customType === "freehand-revert"));

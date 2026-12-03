@@ -4,7 +4,7 @@
 
 在 [Pi](https://github.com/earendil-works/pi) 中复刻微软的 [Freehand](https://github.com/microsoft/FreeHand)（[论文](https://arxiv.org/abs/2612.02442)）模式。
 
-只给模型约 200 词的系统提示、Pi 原生 `bash` 工具、可追加编辑的 `transcript.jsonl`，以及每轮拆出 `cache_read` / `cache_write` 的资源状态行，默认关闭自动压缩。
+只给模型约 120 词的通用极简系统提示、Pi 原生 `bash` 工具、可追加编辑的 `transcript.jsonl`，以及直接附在工具结果末尾、拆分缓存读写的极简 `[m]` 状态行，默认关闭自动压缩。
 
 > 适合前沿大模型。用小模型时可以随时按 `Ctrl+Alt+F` 或输入 `/freehand off` 切回普通 Pi 模式。
 
@@ -37,11 +37,9 @@ pi --no-freehand   # 启动时保持普通 Pi 模式
 |---|---|
 | `/freehand` | 切换 Freehand 模式开关 |
 | `/freehand on` / `off` | 开启或关闭 Freehand 模式 |
-| `/freehand status` | 查看当前状态、工具、transcript 路径、缓存命中率、Token 与费用 |
-| `/freehand meter` | 查看当前发给模型的单行 Meter |
+| `/freehand status` | 查看模式、工具、transcript 路径、当前 `[m]` Meter、缓存命中率与费用 |
 | `/freehand inspect` | 查看 `transcript.jsonl` 当前生效的上下文条目 |
 | `/freehand edit` | 在编辑器里手动修改 `transcript.jsonl` |
-| `/freehand path` | 打印 `transcript.jsonl` 路径 |
 | `/freehand revert` | 回滚到上一次被 API 接受的上下文快照 |
 | `/freehand reset` | 重置 `transcript.jsonl` 为 Pi 当前分支原始记录 |
 | `/freehand compact [off\|overflow\|on]` | 设置自动压缩策略 |
@@ -57,10 +55,9 @@ pi --no-freehand   # 启动时保持普通 Pi 模式
   "pi-freehand": {
     "enabledByDefault": true,
     "bashTimeoutSeconds": 120,
-    "imageMaxBytes": 4000000,
     "statusLine": true,
     "autoCompaction": "off",
-    "showWidget": true,
+    "showBar": true,
     "includeProjectContext": false,
     "extraTools": []
   }
@@ -69,10 +66,9 @@ pi --no-freehand   # 启动时保持普通 Pi 模式
 
 - `enabledByDefault`：新会话默认开启 Freehand（`true`）
 - `bashTimeoutSeconds`：模型未传 `timeout` 时的默认秒数（`120`，`0` 用 Pi 默认）
-- `imageMaxBytes`：通过 `path` 看图时的最大文件字节数（`4000000`）
-- `statusLine`：每轮是否追加单行 Meter（`true`）
+- `statusLine`：每轮是否追加极简 `[m]` Meter（`true`）
 - `autoCompaction`：`"off"` | `"overflow"` | `"on"`（默认 `"off"`）
-- `showWidget`：开启时用 Freehand 英文底部栏替换原有底部栏（`true`）
+- `showBar`：开启时用 Freehand 英文底部栏替换原有底部栏（`true`，兼容旧键 `showWidget`）
 - `includeProjectContext`：是否把 `AGENTS.md` 等项目上下文拼进提示词（`false`）
 - `extraTools`：除 `bash` 外额外保留的工具名列表（`[]`）
 

@@ -1,5 +1,5 @@
 /**
- * Unit tests for cache-aware resource meter formatting and usage accounting.
+ * Unit tests for compact cache-aware resource meter formatting and usage accounting.
  */
 
 import assert from "node:assert/strict";
@@ -13,10 +13,10 @@ import {
 	recordTurnUsage,
 } from "../extensions/meter.ts";
 
-describe("Freehand cache-aware resource meter", () => {
-	it("splits cache_read, cache_write, and uncached tokens in both per-turn ctx and cumulative totals", () => {
+describe("Freehand compact cache-aware meter", () => {
+	it("formats compact [m] meter with r/w/u cache split and cumulative totals", () => {
 		const startedAt = 1_700_000_000_000;
-		const meta = createInitialMeta("sess-1", 200_000, startedAt);
+		const meta = createInitialMeta(200_000, startedAt);
 
 		recordTurnUsage(
 			meta,
@@ -38,15 +38,12 @@ describe("Freehand cache-aware resource meter", () => {
 		assert.equal(meta.lastUncachedInputTokens, 320);
 
 		const line = formatStatusLine(meta, startedAt + 72_000);
-		assert.equal(
-			line,
-			"[harness] turn 1 | ctx 18,420/200,000 (cache_read 14,200, cache_write 3,900, uncached 320) | total in 18,420 (read 14,200, write 3,900) out 640 | $0.030 | 1.2m",
-		);
+		assert.equal(line, "[m] t1 ctx 18.4k/200k (r14.2k w3.9k u320) tot 18.4k/640 $0.030 1.2m");
 	});
 
-	it("omits uncached segment when zero and formats post-edit estimates cleanly", () => {
+	it("omits zero cacheWrite/uncached/cost parts to minimize tokens and marks post-edit estimates", () => {
 		const startedAt = 1_700_000_000_000;
-		const meta = createInitialMeta("sess-2", 128_000, startedAt);
+		const meta = createInitialMeta(128_000, startedAt);
 
 		recordTurnUsage(
 			meta,
@@ -61,24 +58,38 @@ describe("Freehand cache-aware resource meter", () => {
 			128_000,
 		);
 
-		const exactLine = formatStatusLine(meta, startedAt + 60_000);
-		assert.ok(exactLine.includes("(cache_read 50,000, cache_write 2,000)"));
-		assert.equal(exactLine.includes("uncached"), false);
+		assert.equal(formatStatusLine(meta, startedAt + 60_000), "[m] t1 ctx 52k/128k (r50k w2k) tot 52k/500 $0.020 1.0m");
 
-		// Simulate context edit estimate before next real model call: "~" marks estimate while keeping cache split visible.
 		meta.contextEstimate = 12_500;
-		const estLine = formatStatusLine(meta, startedAt + 60_000);
-		assert.ok(estLine.includes("ctx ~12,500/128,000 (cache_read 50,000, cache_write 2,000)"));
+		assert.equal(formatStatusLine(meta, startedAt + 60_000), "[m] t1 ctx ~12.5k/128k (r50k w2k) tot 52k/500 $0.020 1.0m");
+
+		// When cacheWrite is 0 and cost is 0, both are omitted cleanly.
+		const metaNoWrite = createInitialMeta(128_000, startedAt);
+		recordTurnUsage(
+			metaNoWrite,
+			{
+				input: 2_000,
+				cacheRead: 50_000,
+				cacheWrite: 0,
+				output: 400,
+				totalTokens: 52_400,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
+			128_000,
+		);
+		assert.equal(formatStatusLine(metaNoWrite, startedAt + 30_000), "[m] t1 ctx 52k/128k (r50k u2k) tot 52k/400 0.5m");
 	});
 
 	it("renders compact token counts, fill ratios, and meter bars accurately", () => {
-		const meta = createInitialMeta("sess-3", 100_000, 0);
+		const meta = createInitialMeta(100_000, 0);
 		meta.lastContextTokens = 25_000;
 		assert.equal(getContextFillRatio(meta), 0.25);
 		assert.equal(buildMeterBar(0.25, 16), "████░░░░░░░░░░░░");
 		assert.equal(buildMeterBar(null, 8), "░░░░░░░░");
 		assert.equal(formatCompactTokens(950), "950");
+		assert.equal(formatCompactTokens(50_000), "50k");
 		assert.equal(formatCompactTokens(18_420), "18.4k");
+		assert.equal(formatCompactTokens(1_000_000), "1M");
 		assert.equal(formatCompactTokens(1_048_576), "1.05M");
 	});
 });

@@ -1,5 +1,5 @@
 /**
- * Unit tests for settings loading, trust-boundary isolation, and minimalist prompt generation.
+ * Unit tests for settings loading, trust-boundary isolation, and minimalist general-purpose prompt.
  */
 
 import assert from "node:assert/strict";
@@ -7,8 +7,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { DEFAULT_SETTINGS, loadFreehandSettings, mergeSettings } from "../extensions/config.ts";
-import { buildFreehandPrompt } from "../extensions/prompt.ts";
+import {
+	buildFreehandPrompt,
+	DEFAULT_SETTINGS,
+	loadFreehandSettings,
+	mergeSettings,
+} from "../extensions/index.ts";
 
 describe("Freehand config resolution & trust boundary", () => {
 	it("merges global settings and ignores project settings when project is untrusted", () => {
@@ -66,25 +70,23 @@ describe("Freehand config resolution & trust boundary", () => {
 		}
 	});
 
-	it("rejects out-of-range or mistyped setting patches gracefully", () => {
+	it("rejects mistyped patches and accepts legacy showWidget alias for showBar", () => {
 		const merged = mergeSettings(
 			{ ...DEFAULT_SETTINGS, extraTools: [] },
 			{
 				bashTimeoutSeconds: -5,
-				imageMaxBytes: 10,
 				autoCompaction: "bogus",
-				showWidget: "yes",
+				showWidget: false,
 			},
 		);
 		assert.equal(merged.bashTimeoutSeconds, DEFAULT_SETTINGS.bashTimeoutSeconds);
-		assert.equal(merged.imageMaxBytes, DEFAULT_SETTINGS.imageMaxBytes);
 		assert.equal(merged.autoCompaction, DEFAULT_SETTINGS.autoCompaction);
-		assert.equal(merged.showWidget, DEFAULT_SETTINGS.showWidget);
+		assert.equal(merged.showBar, false);
 	});
 });
 
 describe("buildFreehandPrompt", () => {
-	it("produces a compact (~200-word) deterministic runtime prompt documenting JSONL replaces and cache meter", () => {
+	it("produces an ultra-compact general-purpose deterministic prompt without coding restriction", () => {
 		const prompt = buildFreehandPrompt({
 			transcriptPath: "/tmp/session/transcript.jsonl",
 			tools: ["bash"],
@@ -92,14 +94,13 @@ describe("buildFreehandPrompt", () => {
 		});
 
 		const words = prompt.trim().split(/\s+/).length;
-		assert.ok(words >= 150 && words <= 240, `Expected ~200 words, got ${words}`);
+		assert.ok(words >= 90 && words <= 155, `Expected ~125 words, got ${words}`);
+		assert.equal(/coding agent/i.test(prompt), false, "Prompt must not restrict to coding agent");
 		assert.ok(prompt.includes("Tool: bash."));
 		assert.ok(prompt.includes("/tmp/session/transcript.jsonl"));
-		assert.ok(prompt.includes('"replaces":[start_id,end_id]'));
-		assert.ok(prompt.includes("cache_read"));
-		assert.ok(prompt.includes("cache_write"));
+		assert.ok(prompt.includes('"replaces":[start,end]'));
+		assert.ok(prompt.includes("r=read w=write u=uncached"));
 
-		// Prompt must be strictly deterministic for prompt-cache stability.
 		const second = buildFreehandPrompt({
 			transcriptPath: "/tmp/session/transcript.jsonl",
 			tools: ["bash"],
@@ -108,18 +109,25 @@ describe("buildFreehandPrompt", () => {
 		assert.equal(prompt, second);
 	});
 
-	it("appends the interactive turn note only in interactive mode", () => {
+	it("swaps ending cleanly for interactive mode and omits meter note when statusLine is false", () => {
 		const headless = buildFreehandPrompt({
 			transcriptPath: "/tmp/t.jsonl",
 			tools: ["bash"],
 			interactive: false,
+			statusLine: true,
 		});
 		const interactive = buildFreehandPrompt({
 			transcriptPath: "/tmp/t.jsonl",
 			tools: ["bash"],
 			interactive: true,
+			statusLine: false,
 		});
-		assert.equal(headless.includes("interactive session with a person"), false);
-		assert.equal(interactive.includes("interactive session with a person"), true);
+		assert.equal(headless.includes("ends the task"), true);
+		assert.equal(headless.includes("shown to the user"), false);
+		assert.equal(headless.includes("[m] meter"), true);
+
+		assert.equal(interactive.includes("shown to the user"), true);
+		assert.equal(interactive.includes("ends the task"), false);
+		assert.equal(interactive.includes("[m] meter"), false);
 	});
 });

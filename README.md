@@ -4,7 +4,7 @@
 
 [Freehand](https://github.com/microsoft/FreeHand) ([paper](https://arxiv.org/abs/2612.02442)) mode for [Pi](https://github.com/earendil-works/pi).
 
-Gives the model a ~200-word prompt, Pi's built-in `bash` tool, an append-only editable `transcript.jsonl`, and a per-turn resource meter with `cache_read` / `cache_write` split. Auto-compaction is off by default.
+Gives the model a compact (~120-word) general-purpose prompt, Pi's built-in `bash` tool, an append-only editable `transcript.jsonl`, and a terse per-turn `[m]` meter with cache read/write split attached directly onto tool results. Auto-compaction is off by default.
 
 > Works best with frontier models. For smaller models, switch back to normal Pi anytime with `/freehand off` or `Ctrl+Alt+F`.
 
@@ -37,11 +37,9 @@ pi --no-freehand   # start in normal Pi mode
 |---|---|
 | `/freehand` | Toggle Freehand mode on/off |
 | `/freehand on` / `off` | Enable or disable Freehand mode |
-| `/freehand status` | Show mode, tools, transcript path, cache hit rate, tokens, and cost |
-| `/freehand meter` | Show the current one-line meter sent to the model |
+| `/freehand status` | Show mode, tools, transcript path, current `[m]` meter, cache hit rate, and cost |
 | `/freehand inspect` | Browse active entries in `transcript.jsonl` |
 | `/freehand edit` | Edit `transcript.jsonl` in Pi's editor |
-| `/freehand path` | Print `transcript.jsonl` path |
 | `/freehand revert` | Restore the last API-accepted transcript |
 | `/freehand reset` | Resync `transcript.jsonl` to Pi's current branch |
 | `/freehand compact [off\|overflow\|on]` | Set auto-compaction mode |
@@ -57,10 +55,9 @@ Add a `"pi-freehand"` block to `~/.pi/agent/settings.json` (or `.pi/settings.jso
   "pi-freehand": {
     "enabledByDefault": true,
     "bashTimeoutSeconds": 120,
-    "imageMaxBytes": 4000000,
     "statusLine": true,
     "autoCompaction": "off",
-    "showWidget": true,
+    "showBar": true,
     "includeProjectContext": false,
     "extraTools": []
   }
@@ -69,10 +66,9 @@ Add a `"pi-freehand"` block to `~/.pi/agent/settings.json` (or `.pi/settings.jso
 
 - `enabledByDefault`: enable Freehand on new sessions (`true`)
 - `bashTimeoutSeconds`: default timeout passed to Pi's `bash` when omitted (`120`, `0` uses Pi default)
-- `imageMaxBytes`: max image size in bytes for `path` attachments (`4000000`)
-- `statusLine`: append the per-turn meter line (`true`)
+- `statusLine`: append the compact `[m]` meter each turn (`true`)
 - `autoCompaction`: `"off"` | `"overflow"` | `"on"` (`"off"`)
-- `showWidget`: replace the TUI footer with the Freehand bar (`true`)
+- `showBar`: replace the TUI footer with the Freehand bar (`true`; legacy `showWidget` is also accepted)
 - `includeProjectContext`: append `AGENTS.md` / project context files to the prompt (`false`)
 - `extraTools`: extra tool names to keep active alongside `bash` (`[]`)
 

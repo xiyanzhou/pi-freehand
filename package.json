@@ -1,7 +1,7 @@
 {
   "name": "pi-freehand",
   "version": "0.1.0",
-  "description": "Freehand mode for Pi coding agent — minimalist ~200-word prompt, single bash tool, append-only JSONL editable transcript with range replacement, and cache-aware resource meter (inspired by Microsoft Research's Freehand).",
+  "description": "Freehand mode for Pi — minimalist general-purpose prompt, single bash tool, append-only JSONL editable transcript, and compact cache-aware meter.",
   "type": "module",
   "author": "Xiyan Zhou",
   "license": "MIT",

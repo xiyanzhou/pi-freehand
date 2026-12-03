@@ -16,7 +16,7 @@ const mockTheme = {
 
 describe("Freehand unified English footer bar", () => {
 	it("renders a clean 2-line English bar with sub-cell fill meter, split cache r/w, cost, and self-ctx badge", () => {
-		const meta = createInitialMeta("s-ui", 1_000_000, 1_000);
+		const meta = createInitialMeta(1_000_000, 1_000);
 		recordTurnUsage(
 			meta,
 			{
@@ -38,8 +38,8 @@ describe("Freehand unified English footer bar", () => {
 			gitBranch: "main",
 			sessionName: "refactor",
 			model: {
-				id: "deepseek-flash",
-				provider: "deepseek",
+				id: "test-model",
+				provider: "provider-a",
 				api: "openai-completions",
 				reasoning: true,
 				contextWindow: 1_000_000,
@@ -60,23 +60,22 @@ describe("Freehand unified English footer bar", () => {
 		assert.equal(lines.length, 2);
 		assert.ok(lines[0]!.includes("✎ Freehand"));
 		assert.ok(lines[0]!.includes("(main)"));
-		assert.ok(lines[0]!.includes("(deepseek) deepseek-flash • max"));
+		assert.ok(lines[0]!.includes("(provider-a) test-model • max"));
 
-		assert.ok(lines[1]!.includes("4.7k/1.00M (0.5%)"));
+		assert.ok(lines[1]!.includes("4.7k/1M (0.5%)"));
 		assert.ok(lines[1]!.includes("T5"));
 		assert.ok(lines[1]!.includes("↑4.7k ↓1.6k"));
 		assert.ok(lines[1]!.includes("cache r:3.3k (70%) w:0"));
 		assert.ok(lines[1]!.includes("$0.003"));
 		assert.ok(lines[1]!.includes("2 edits"));
 		assert.ok(lines[1]!.includes("self-ctx"));
-		// Must never contain Chinese labels or duplicate freehand status line.
 		assert.equal(/[\u4e00-\u9fff]/.test(lines.join("\n")), false);
 		assert.ok(visibleWidth(lines[0]!) <= 120);
 		assert.ok(visibleWidth(lines[1]!) <= 120);
 	});
 
 	it("truncates gracefully on narrow terminals without exceeding terminal width", () => {
-		const meta = createInitialMeta("s-narrow", 200_000, 1_000);
+		const meta = createInitialMeta(200_000, 1_000);
 		meta.lastContextTokens = 60_000;
 		meta.turn = 12;
 
@@ -85,7 +84,7 @@ describe("Freehand unified English footer bar", () => {
 			cwd: "/very/long/path/to/some/project/directory",
 			gitBranch: "feature/very-long-branch-name",
 			sessionName: undefined,
-			model: { id: "claude-opus-5-5", provider: "anthropic", reasoning: true, contextWindow: 200_000 } as any,
+			model: { id: "reason-model", provider: "provider-b", reasoning: true, contextWindow: 200_000 } as any,
 			thinkingLevel: "high",
 			availableProviderCount: 3,
 			extensionStatuses: new Map([["other-ext", "online"]]),
