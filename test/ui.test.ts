@@ -1,5 +1,5 @@
 /**
- * Unit tests for the unified English full-telemetry Freehand TUI footer bar.
+ * Unit tests for the unified colorful 2-line English Freehand TUI footer bar.
  */
 
 import assert from "node:assert/strict";
@@ -14,8 +14,8 @@ const mockTheme = {
 	bold: (text: string) => text,
 } as any;
 
-describe("Freehand unified English full-telemetry footer bar", () => {
-	it("renders full-precision 3-line telemetry without omitting zero cache_write/uncached/cost fields", () => {
+describe("Freehand unified colorful English footer bar", () => {
+	it("renders a 2-line colorful bar with | separators, full integers, and no cache/out clutter", () => {
 		const startedAt = 1_000;
 		const meta = createInitialMeta(1_000_000, startedAt);
 		recordTurnUsage(
@@ -34,7 +34,7 @@ describe("Freehand unified English full-telemetry footer bar", () => {
 		meta.transcriptEdits = 2;
 
 		const lines = renderFreehandFooterLines({
-			width: 140,
+			width: 120,
 			cwd: "/tmp/demo-project",
 			gitBranch: "main",
 			sessionName: "refactor",
@@ -59,28 +59,59 @@ describe("Freehand unified English full-telemetry footer bar", () => {
 			theme: mockTheme,
 		});
 
-		assert.equal(lines.length, 3);
+		assert.equal(lines.length, 2);
 		assert.ok(lines[0]!.includes("✎ Freehand"));
-		assert.ok(lines[0]!.includes("(main)"));
+		assert.ok(lines[0]!.includes("(main) | refactor"));
 		assert.ok(lines[0]!.includes("(provider-a) test-model • max"));
 
-		// Line 2: exact integer ctx/window, turn, full per-turn cache_read/cache_write/uncached, and ctx mode.
-		assert.ok(lines[1]!.includes("4,700/1,000,000 (0.5%)"));
-		assert.ok(lines[1]!.includes("turn 5"));
-		assert.ok(lines[1]!.includes("cache_read 3,300 (70%), cache_write 0, uncached 1,400"));
+		assert.ok(lines[1]!.includes("4,700/1,000,000 (0.5%) | turn 5 | total 4,700 | $0.003 | 1.2m | 2 edits"));
 		assert.ok(lines[1]!.includes("self-ctx"));
-
-		// Line 3: complete cumulative totals (in/cache_read/cache_write/uncached/out), cost, elapsed, edits.
-		assert.ok(lines[2]!.includes("total in 4,700 (cache_read 3,300 [70%], cache_write 0, uncached 1,400)"));
-		assert.ok(lines[2]!.includes("out 1,600"));
-		assert.ok(lines[2]!.includes("$0.003"));
-		assert.ok(lines[2]!.includes("1.2m"));
-		assert.ok(lines[2]!.includes("2 edits"));
-
+		assert.equal(/cache|uncached|\bout\b/i.test(lines[1]!), false);
 		assert.equal(/[\u4e00-\u9fff]/.test(lines.join("\n")), false);
 		for (const line of lines) {
-			assert.ok(visibleWidth(line) <= 140);
+			assert.ok(visibleWidth(line) <= 120);
 		}
+	});
+
+	it("applies distinct theme colors across footer tokens", () => {
+		const usedColors = new Set<string>();
+		const trackingTheme = {
+			fg: (color: string, text: string) => {
+				usedColors.add(color);
+				return text;
+			},
+			bg: (_color: string, text: string) => text,
+			bold: (text: string) => text,
+		} as any;
+
+		const meta = createInitialMeta(200_000, 1_000);
+		meta.turn = 3;
+		meta.lastContextTokens = 40_000;
+		meta.inputTokens = 120_000;
+		meta.costUsd = 0.042;
+
+		renderFreehandFooterLines({
+			width: 120,
+			cwd: "/tmp/demo",
+			gitBranch: "main",
+			sessionName: "work",
+			model: { id: "test-model", provider: "provider-a", reasoning: true, contextWindow: 200_000 } as any,
+			thinkingLevel: "high",
+			availableProviderCount: 2,
+			extensionStatuses: new Map(),
+			fallbackContextTokens: 0,
+			nowMs: 61_000,
+			state: { enabled: true, showBar: true, autoCompaction: "off", meta },
+			theme: trackingTheme,
+		});
+
+		assert.ok(usedColors.has("accent"));
+		assert.ok(usedColors.has("syntaxVariable"));
+		assert.ok(usedColors.has("syntaxKeyword"));
+		assert.ok(usedColors.has("syntaxString"));
+		assert.ok(usedColors.has("success"));
+		assert.ok(usedColors.has("thinkingHigh"));
+		assert.ok(usedColors.has("borderMuted"));
 	});
 
 	it("truncates gracefully on narrow terminals without exceeding terminal width", () => {
@@ -108,11 +139,11 @@ describe("Freehand unified English full-telemetry footer bar", () => {
 			theme: mockTheme,
 		});
 
-		assert.equal(lines.length, 4);
+		assert.equal(lines.length, 3);
 		for (const line of lines) {
 			assert.ok(visibleWidth(line) <= 50, `Line exceeded width 50: "${line}" (${visibleWidth(line)})`);
 		}
-		assert.equal(lines[3], "online");
+		assert.equal(lines[2], "online");
 	});
 
 	it("formats low and high fill percentages cleanly", () => {
