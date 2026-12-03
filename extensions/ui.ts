@@ -1,6 +1,6 @@
 /**
  * TUI components for pi-freehand:
- * - Unified 2-line English Freehand footer bar.
+ * - Unified full-telemetry English Freehand footer bar (zero LLM token cost, full precision).
  * - Durable collapsible entry cards for transcript edits and reverts.
  * - Native Pi selector inspector for active transcript.jsonl entries.
  */
@@ -13,8 +13,9 @@ import { Box, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui
 import {
 	type AutoCompactionMode,
 	buildMeterBar,
-	formatCompactTokens,
 	formatFillPercent,
+	formatFullMeterLine,
+	formatInt,
 	type FreehandMeta,
 	type TranscriptEditEvent,
 	type TranscriptRevertEvent,
@@ -42,12 +43,17 @@ export interface RenderFooterLineInput {
 	availableProviderCount: number;
 	extensionStatuses: ReadonlyMap<string, string>;
 	fallbackContextTokens: number;
+	nowMs?: number;
 	state: FreehandFooterState;
 	theme: Theme;
 }
 
 function fillColor(ratio: number | null): "error" | "warning" | "accent" {
 	return ratio !== null && ratio >= 0.85 ? "error" : ratio !== null && ratio >= 0.6 ? "warning" : "accent";
+}
+
+function hitColor(hitPct: number): "success" | "muted" | "dim" {
+	return hitPct >= 60 ? "success" : hitPct >= 25 ? "muted" : "dim";
 }
 
 function shortenHomePath(cwd: string): string {
@@ -73,11 +79,15 @@ function composeSplitRow(left: string, right: string, width: number, styleRight:
 }
 
 /**
- * Pure renderer for the unified 2-line English Freehand TUI footer bar.
+ * Pure renderer for the unified 3-line English Freehand TUI footer bar.
+ * Displays complete, full-precision telemetry (exact integers, zero omitted cache/cost fields)
+ * while the model-facing `[m]` meter stays compact to save LLM tokens.
  */
 export function renderFreehandFooterLines(input: RenderFooterLineInput): string[] {
 	const { width, theme, state } = input;
 	const m = state.meta;
+	const nowMs = input.nowMs ?? Date.now();
+	const sep = theme.fg("dim", " · ");
 
 	// Line 1: badge + cwd/branch/session (left) & model/thinking (right)
 	const badge = theme.fg("accent", theme.bold("✎ Freehand"));
@@ -95,7 +105,7 @@ export function renderFreehandFooterLines(input: RenderFooterLineInput): string[
 	}
 	const line1 = composeSplitRow(line1Left, line1Right, width, (s) => theme.fg("dim", s));
 
-	// Line 2: progress bar + turn + I/O + split cache + cost + edits (left) & ctx mode (right)
+	// Line 2: progress bar + exact ctx/window + turn + full per-turn cache split (left) & ctx mode (right)
 	const windowTokens = m?.contextWindow ?? input.model?.contextWindow ?? null;
 	const isEst = m?.contextEstimate !== null && m?.contextEstimate !== undefined;
 	const ctxTokens = isEst ? m!.contextEstimate! : m && m.lastContextTokens > 0 ? m.lastContextTokens : input.fallbackContextTokens;
@@ -103,8 +113,8 @@ export function renderFreehandFooterLines(input: RenderFooterLineInput): string[
 	const pctStr = formatFillPercent(ratio);
 
 	const barColor = fillColor(ratio);
-	const tokText = `${isEst ? "~" : ""}${formatCompactTokens(ctxTokens)}`;
-	const winPart = `${windowTokens ? `/${formatCompactTokens(windowTokens)}` : ""}${pctStr ? ` (${pctStr})` : ""}`;
+	const tokText = `${isEst ? "~" : ""}${formatInt(ctxTokens)}`;
+	const winPart = `${windowTokens ? `/${formatInt(windowTokens)}` : ""}${pctStr ? ` (${pctStr})` : ""}`;
 	let ctxSeg = `${theme.fg(barColor, buildMeterBar(ratio, 14))} ${theme.fg(barColor, tokText)}${theme.fg("dim", winPart)}`;
 
 	if (isEst && m?.lastEditDeltaPercent !== null && m?.lastEditDeltaPercent !== undefined) {
@@ -112,30 +122,49 @@ export function renderFreehandFooterLines(input: RenderFooterLineInput): string[
 		ctxSeg += ` ${theme.fg(m.lastEditDeltaPercent < 0 ? "success" : "warning", `${sign}${m.lastEditDeltaPercent}%`)}`;
 	}
 
-	const segs = [ctxSeg];
-	if (m && m.turn > 0) segs.push(theme.fg("muted", `T${m.turn}`));
-	if (m && (m.inputTokens > 0 || m.outputTokens > 0)) {
-		segs.push(theme.fg("dim", `↑${formatCompactTokens(m.inputTokens)} ↓${formatCompactTokens(m.outputTokens)}`));
-	}
-	if (m && (m.lastContextTokens > 0 || m.cacheReadTokens > 0 || m.cacheWriteTokens > 0)) {
-		const rTok = m.lastContextTokens > 0 ? m.lastCacheReadTokens : m.cacheReadTokens;
-		const wTok = m.lastContextTokens > 0 ? m.lastCacheWriteTokens : m.cacheWriteTokens;
-		const denom = m.lastContextTokens > 0 ? m.lastContextTokens : m.inputTokens;
-		const hitPct = denom > 0 ? Math.round((rTok / denom) * 100) : 0;
-		const hitColor = hitPct >= 60 ? "success" : hitPct >= 25 ? "muted" : "dim";
-		segs.push(
-			`${theme.fg("dim", "cache ")}${theme.fg(hitColor, `r:${formatCompactTokens(rTok)} (${hitPct}%)`)}${theme.fg("dim", ` w:${formatCompactTokens(wTok)}`)}`,
-		);
-	}
-	if (m && m.costUsd > 0) segs.push(theme.fg("muted", `$${m.costUsd.toFixed(m.costUsd >= 10 ? 2 : 3)}`));
-	if (m && m.transcriptEdits > 0) {
-		segs.push(theme.fg("accent", `${m.transcriptEdits} edit${m.transcriptEdits === 1 ? "" : "s"}`));
-	}
+	const turn = m?.turn ?? 0;
+	const turnRead = m?.lastCacheReadTokens ?? 0;
+	const turnWrite = m?.lastCacheWriteTokens ?? 0;
+	const turnUncached = m?.lastUncachedInputTokens ?? 0;
+	const turnDenom = m?.lastContextTokens ?? 0;
+	const turnHitPct = turnDenom > 0 ? Math.round((turnRead / turnDenom) * 100) : 0;
 
+	const turnCacheSeg =
+		`${theme.fg(hitColor(turnHitPct), `cache_read ${formatInt(turnRead)} (${turnHitPct}%)`)}, ` +
+		`${theme.fg("dim", `cache_write ${formatInt(turnWrite)}, uncached ${formatInt(turnUncached)}`)}`;
+
+	const line2Left = [ctxSeg, theme.fg("muted", `turn ${turn}`), turnCacheSeg].join(sep);
 	const compactLabel =
 		state.autoCompaction === "off" ? "self-ctx" : state.autoCompaction === "overflow" ? "overflow-ctx" : "auto-compact";
-	const line2 = composeSplitRow(segs.join(theme.fg("dim", " · ")), compactLabel, width, (s) => theme.fg("dim", s));
-	const lines = [line1, line2];
+	const line2 = composeSplitRow(line2Left, compactLabel, width, (s) => theme.fg("dim", s));
+
+	// Line 3: complete cumulative totals (in/cache_read/cache_write/uncached/out) + cost + elapsed + edits/reverts
+	const totIn = m?.inputTokens ?? 0;
+	const totRead = m?.cacheReadTokens ?? 0;
+	const totWrite = m?.cacheWriteTokens ?? 0;
+	const totUncached = Math.max(0, totIn - totRead - totWrite);
+	const totOut = m?.outputTokens ?? 0;
+	const totHitPct = totIn > 0 ? Math.round((totRead / totIn) * 100) : 0;
+	const costUsd = m?.costUsd ?? 0;
+	const mins = m ? Math.max(0, (nowMs - m.startedAt) / 60_000) : 0;
+
+	const line3Segs = [
+		`${theme.fg("dim", `total in ${formatInt(totIn)} (`)}` +
+			`${theme.fg(hitColor(totHitPct), `cache_read ${formatInt(totRead)} [${totHitPct}%]`)}` +
+			`${theme.fg("dim", `, cache_write ${formatInt(totWrite)}, uncached ${formatInt(totUncached)})`)}`,
+		theme.fg("dim", `out ${formatInt(totOut)}`),
+		theme.fg("muted", `$${costUsd.toFixed(costUsd >= 10 ? 2 : 3)}`),
+		theme.fg("dim", `${mins.toFixed(1)}m`),
+	];
+	if (m && m.transcriptEdits > 0) {
+		line3Segs.push(theme.fg("accent", `${m.transcriptEdits} edit${m.transcriptEdits === 1 ? "" : "s"}`));
+	}
+	if (m && m.transcriptReverts > 0) {
+		line3Segs.push(theme.fg("warning", `${m.transcriptReverts} revert${m.transcriptReverts === 1 ? "" : "s"}`));
+	}
+	const line3 = truncateToWidth(line3Segs.join(sep), width, theme.fg("dim", "…"));
+
+	const lines = [line1, line2, line3];
 
 	// Preserve statuses published by other extensions.
 	const otherStatuses = Array.from(input.extensionStatuses.entries())
@@ -236,15 +265,11 @@ export class FreehandChromeController {
 		}
 		const ctxTok = m.contextEstimate ?? m.lastContextTokens;
 		const ratio = m.contextWindow && m.contextWindow > 0 ? Math.max(0, Math.min(1, ctxTok / m.contextWindow)) : null;
-		const pct = formatFillPercent(ratio);
-		const parts = ["✎ freehand"];
-		if (m.turn > 0) parts.push(`T${m.turn}`);
-		if (ctxTok > 0) {
-			const s = `${m.contextEstimate !== null ? "~" : ""}${formatCompactTokens(ctxTok)}`;
-			parts.push(pct ? `${s} (${pct})` : s);
-		}
-		if (m.transcriptEdits > 0) parts.push(`${m.transcriptEdits} edit${m.transcriptEdits === 1 ? "" : "s"}`);
-		ctx.ui.setStatus(STATUS_KEY, ctx.ui.theme.fg(fillColor(ratio), parts.join(" · ")));
+		const extras: string[] = [];
+		if (m.transcriptEdits > 0) extras.push(`${m.transcriptEdits} edit${m.transcriptEdits === 1 ? "" : "s"}`);
+		if (m.transcriptReverts > 0) extras.push(`${m.transcriptReverts} revert${m.transcriptReverts === 1 ? "" : "s"}`);
+		const suffix = extras.length > 0 ? ` | ${extras.join(", ")}` : "";
+		ctx.ui.setStatus(STATUS_KEY, ctx.ui.theme.fg(fillColor(ratio), `✎ freehand | ${formatFullMeterLine(m)}${suffix}`));
 	}
 }
 
@@ -271,7 +296,7 @@ export function registerFreehandEntryRenderers(pi: ExtensionAPI): void {
 			const pct = Math.round(((d.tokensAfterEst - d.tokensBefore) / d.tokensBefore) * 100);
 			const sign = pct > 0 ? "+" : "";
 			tokPart =
-				` · ~${formatCompactTokens(d.tokensBefore)} → ~${formatCompactTokens(d.tokensAfterEst)} ` +
+				` · ~${formatInt(d.tokensBefore)} → ~${formatInt(d.tokensAfterEst)} ` +
 				theme.fg(pct < 0 ? "success" : pct > 0 ? "warning" : "muted", `(${sign}${pct}%)`);
 		}
 		const rangePart = d.ranges.length > 0 ? theme.fg("dim", ` [${d.ranges.map(([s, e]) => `${s}..${e}`).join(", ")}]`) : "";
@@ -330,7 +355,7 @@ function formatEntryLine(entry: ActiveEntry): string {
 	}
 	const preview = text.replace(/\s+/g, " ").trim();
 	const short = preview.length > 80 ? `${preview.slice(0, 77)}...` : preview;
-	return `#${entry.id} [${entry.message.role}] (${formatCompactTokens(text.length)}c${images ? ` +${images}img` : ""}) ${short}`;
+	return `#${entry.id} [${entry.message.role}] (${formatInt(text.length)}c${images ? ` +${images}img` : ""}) ${short}`;
 }
 
 /** Browse active transcript.jsonl entries using Pi's native scrollable selector. */

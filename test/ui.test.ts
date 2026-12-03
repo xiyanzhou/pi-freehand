@@ -1,5 +1,5 @@
 /**
- * Unit tests for the unified English Freehand TUI footer bar.
+ * Unit tests for the unified English full-telemetry Freehand TUI footer bar.
  */
 
 import assert from "node:assert/strict";
@@ -14,9 +14,10 @@ const mockTheme = {
 	bold: (text: string) => text,
 } as any;
 
-describe("Freehand unified English footer bar", () => {
-	it("renders a clean 2-line English bar with sub-cell fill meter, split cache r/w, cost, and self-ctx badge", () => {
-		const meta = createInitialMeta(1_000_000, 1_000);
+describe("Freehand unified English full-telemetry footer bar", () => {
+	it("renders full-precision 3-line telemetry without omitting zero cache_write/uncached/cost fields", () => {
+		const startedAt = 1_000;
+		const meta = createInitialMeta(1_000_000, startedAt);
 		recordTurnUsage(
 			meta,
 			{
@@ -33,7 +34,7 @@ describe("Freehand unified English footer bar", () => {
 		meta.transcriptEdits = 2;
 
 		const lines = renderFreehandFooterLines({
-			width: 120,
+			width: 140,
 			cwd: "/tmp/demo-project",
 			gitBranch: "main",
 			sessionName: "refactor",
@@ -48,6 +49,7 @@ describe("Freehand unified English footer bar", () => {
 			availableProviderCount: 2,
 			extensionStatuses: new Map([["freehand", "duplicate-should-be-ignored"]]),
 			fallbackContextTokens: 0,
+			nowMs: startedAt + 72_000,
 			state: {
 				enabled: true,
 				showBar: true,
@@ -57,21 +59,28 @@ describe("Freehand unified English footer bar", () => {
 			theme: mockTheme,
 		});
 
-		assert.equal(lines.length, 2);
+		assert.equal(lines.length, 3);
 		assert.ok(lines[0]!.includes("✎ Freehand"));
 		assert.ok(lines[0]!.includes("(main)"));
 		assert.ok(lines[0]!.includes("(provider-a) test-model • max"));
 
-		assert.ok(lines[1]!.includes("4.7k/1M (0.5%)"));
-		assert.ok(lines[1]!.includes("T5"));
-		assert.ok(lines[1]!.includes("↑4.7k ↓1.6k"));
-		assert.ok(lines[1]!.includes("cache r:3.3k (70%) w:0"));
-		assert.ok(lines[1]!.includes("$0.003"));
-		assert.ok(lines[1]!.includes("2 edits"));
+		// Line 2: exact integer ctx/window, turn, full per-turn cache_read/cache_write/uncached, and ctx mode.
+		assert.ok(lines[1]!.includes("4,700/1,000,000 (0.5%)"));
+		assert.ok(lines[1]!.includes("turn 5"));
+		assert.ok(lines[1]!.includes("cache_read 3,300 (70%), cache_write 0, uncached 1,400"));
 		assert.ok(lines[1]!.includes("self-ctx"));
+
+		// Line 3: complete cumulative totals (in/cache_read/cache_write/uncached/out), cost, elapsed, edits.
+		assert.ok(lines[2]!.includes("total in 4,700 (cache_read 3,300 [70%], cache_write 0, uncached 1,400)"));
+		assert.ok(lines[2]!.includes("out 1,600"));
+		assert.ok(lines[2]!.includes("$0.003"));
+		assert.ok(lines[2]!.includes("1.2m"));
+		assert.ok(lines[2]!.includes("2 edits"));
+
 		assert.equal(/[\u4e00-\u9fff]/.test(lines.join("\n")), false);
-		assert.ok(visibleWidth(lines[0]!) <= 120);
-		assert.ok(visibleWidth(lines[1]!) <= 120);
+		for (const line of lines) {
+			assert.ok(visibleWidth(line) <= 140);
+		}
 	});
 
 	it("truncates gracefully on narrow terminals without exceeding terminal width", () => {
@@ -89,6 +98,7 @@ describe("Freehand unified English footer bar", () => {
 			availableProviderCount: 3,
 			extensionStatuses: new Map([["other-ext", "online"]]),
 			fallbackContextTokens: 0,
+			nowMs: 61_000,
 			state: {
 				enabled: true,
 				showBar: true,
@@ -98,11 +108,11 @@ describe("Freehand unified English footer bar", () => {
 			theme: mockTheme,
 		});
 
-		assert.equal(lines.length, 3);
+		assert.equal(lines.length, 4);
 		for (const line of lines) {
 			assert.ok(visibleWidth(line) <= 50, `Line exceeded width 50: "${line}" (${visibleWidth(line)})`);
 		}
-		assert.equal(lines[2], "online");
+		assert.equal(lines[3], "online");
 	});
 
 	it("formats low and high fill percentages cleanly", () => {

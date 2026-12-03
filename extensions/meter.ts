@@ -94,7 +94,12 @@ export function recordTurnUsage(meta: FreehandMeta, usage: Usage | undefined, co
 	}
 }
 
-/** Format a compact token count (e.g. 950, 18.4k, 50k, 1M, 1.05M). */
+/** Format an integer with comma grouping using deterministic en-US style (for TUI display). */
+export function formatInt(value: number): string {
+	return Math.round(value).toLocaleString("en-US");
+}
+
+/** Format a compact token count (e.g. 950, 18.4k, 50k, 1M, 1.05M) for LLM-facing meter. */
 export function formatCompactTokens(tokens: number): string {
 	if (tokens >= 1_000_000) {
 		return `${(tokens / 1_000_000).toFixed(tokens >= 10_000_000 ? 1 : 2).replace(/\.?0+$/, "")}M`;
@@ -125,6 +130,35 @@ export function formatStatusLine(meta: FreehandMeta, nowMs = Date.now()): string
 
 	const cost = meta.costUsd > 0 ? ` $${meta.costUsd.toFixed(meta.costUsd >= 10 ? 2 : 3)}` : "";
 	return `[m] t${meta.turn} ctx ${isEst ? "~" : ""}${formatCompactTokens(ctx)}${win}${cache} tot ${formatCompactTokens(meta.inputTokens)}/${formatCompactTokens(meta.outputTokens)}${cost} ${mins.toFixed(1)}m`;
+}
+
+/**
+ * Format the complete, full-precision meter line for TUI/human display (zero LLM tokens).
+ * Never abbreviates numbers or omits zero cache_read/cache_write/uncached/cost fields.
+ */
+export function formatFullMeterLine(meta: FreehandMeta, nowMs = Date.now()): string {
+	const mins = Math.max(0, (nowMs - meta.startedAt) / 60_000);
+	const isEst = meta.contextEstimate !== null;
+	const ctx = isEst ? meta.contextEstimate! : meta.lastContextTokens;
+	const win = meta.contextWindow ? `/${formatInt(meta.contextWindow)}` : "";
+	const ratio = getContextFillRatio(meta);
+	const pct = formatFillPercent(ratio);
+	const pctPart = pct ? ` [${pct}]` : "";
+	const turnHitPct = meta.lastContextTokens > 0 ? Math.round((meta.lastCacheReadTokens / meta.lastContextTokens) * 100) : 0;
+	const totalUncached = Math.max(0, meta.inputTokens - meta.cacheReadTokens - meta.cacheWriteTokens);
+	const totalHitPct = meta.inputTokens > 0 ? Math.round((meta.cacheReadTokens / meta.inputTokens) * 100) : 0;
+	const costStr = `$${meta.costUsd.toFixed(meta.costUsd >= 10 ? 2 : 3)}`;
+
+	return (
+		`turn ${meta.turn}` +
+		` | ctx ${isEst ? "~" : ""}${formatInt(ctx)}${win}${pctPart}` +
+		` (cache_read ${formatInt(meta.lastCacheReadTokens)} [${turnHitPct}%], cache_write ${formatInt(meta.lastCacheWriteTokens)}, uncached ${formatInt(meta.lastUncachedInputTokens)})` +
+		` | total in ${formatInt(meta.inputTokens)}` +
+		` (cache_read ${formatInt(meta.cacheReadTokens)} [${totalHitPct}%], cache_write ${formatInt(meta.cacheWriteTokens)}, uncached ${formatInt(totalUncached)})` +
+		` out ${formatInt(meta.outputTokens)}` +
+		` | ${costStr}` +
+		` | ${mins.toFixed(1)}m`
+	);
 }
 
 export function getContextFillRatio(meta: FreehandMeta): number | null {

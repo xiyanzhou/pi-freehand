@@ -20,7 +20,7 @@ import {
 import { type AutocompleteItem, Key } from "@earendil-works/pi-tui";
 import {
 	type AutoCompactionMode,
-	formatCompactTokens,
+	formatFullMeterLine,
 	formatStatusLine,
 	recordTurnUsage,
 } from "./meter.ts";
@@ -311,12 +311,11 @@ export default function freehandExtension(pi: ExtensionAPI): void {
 			`Compact: ${settings.autoCompaction} · timeout: ${settings.bashTimeoutSeconds > 0 ? `${settings.bashTimeoutSeconds}s` : "Pi default"} · bar: ${settings.showBar ? "on" : "off"} · meter: ${settings.statusLine ? "on" : "off"}`,
 		];
 		if (m) {
-			const hitRate = m.meta.inputTokens > 0 ? `${Math.round((m.meta.cacheReadTokens / m.meta.inputTokens) * 100)}%` : "n/a";
 			lines.push(
 				`Transcript: ${m.transcriptPath}`,
 				`Entries: ${m.getActiveEntries(ctx.model).length} active (${m.getLogRecordCount()} lines) · edits: ${m.meta.transcriptEdits} · reverts: ${m.meta.transcriptReverts}`,
-				`Meter: ${formatStatusLine(m.meta)}`,
-				`Cache hit: ${hitRate} (r:${formatCompactTokens(m.meta.cacheReadTokens)} w:${formatCompactTokens(m.meta.cacheWriteTokens)}) · cost: $${m.meta.costUsd.toFixed(4)}`,
+				`Telemetry: ${formatFullMeterLine(m.meta)}`,
+				`Model meter: ${formatStatusLine(m.meta)}`,
 			);
 		}
 		return lines.join("\n");
