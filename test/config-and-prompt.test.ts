@@ -96,6 +96,7 @@ describe("buildFreehandPrompt", () => {
 		const words = prompt.trim().split(/\s+/).length;
 		assert.ok(words >= 90 && words <= 155, `Expected ~125 words, got ${words}`);
 		assert.equal(/coding agent/i.test(prompt), false, "Prompt must not restrict to coding agent");
+		assert.equal(prompt.includes("—"), false, "Prompt must not contain em-dash");
 		assert.ok(prompt.includes("Tool: bash."));
 		assert.ok(prompt.includes("/tmp/session/transcript.jsonl"));
 		assert.ok(prompt.includes('"replaces":[start,end]'));

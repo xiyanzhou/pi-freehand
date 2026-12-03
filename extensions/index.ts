@@ -165,7 +165,7 @@ export function buildFreehandPrompt(options: BuildFreehandPromptOptions): string
 		: "A reply without a tool call ends the task; state what was produced and where.";
 
 	const parts = [
-		"You are an agent running in a minimal loop: the harness sends this conversation, executes your tool calls, and appends their results. Nothing else is prescribed—manage your approach and context freely to complete the task efficiently and accurately.",
+		"You are an agent running in a minimal loop: the harness sends this conversation, executes your tool calls, and appends their results. Nothing else is prescribed. Manage your approach and context freely to complete the task efficiently and accurately.",
 		toolLine,
 		`Editable context log (JSONL, one JSON object with integer "id" per line): ${options.transcriptPath}\nAppend {"replaces":[start,end],"role":"user","content":"..."} to replace or prune earlier entries without rewriting the file (omit "content" to drop; for one toolResult [id,id], omit "role" to keep pairing). Append {"role":"user","content":[{"type":"image","path":"/path/to/image.png"}]} to view an image. Edits apply next turn.`,
 		`${meterNote}${ending}`,
