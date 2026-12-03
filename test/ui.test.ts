@@ -72,15 +72,23 @@ describe("Freehand unified colorful English footer bar", () => {
 		}
 	});
 
-	it("applies distinct theme colors across footer tokens", () => {
+	it("applies distinct theme colors and per-character RGB gradient across the Freehand badge", () => {
 		const usedColors = new Set<string>();
+		const gradientRgb: Array<{ r: number; g: number; b: number }> = [];
 		const trackingTheme = {
+			appearance: "dark",
 			fg: (color: string, text: string) => {
 				usedColors.add(color);
 				return text;
 			},
 			bg: (_color: string, text: string) => text,
 			bold: (text: string) => text,
+			style: (text: string, opts: { fg?: { kind?: string; r?: number; g?: number; b?: number } }) => {
+				if (opts.fg?.kind === "rgb") {
+					gradientRgb.push({ r: opts.fg.r!, g: opts.fg.g!, b: opts.fg.b! });
+				}
+				return text;
+			},
 		} as any;
 
 		const meta = createInitialMeta(200_000, 1_000);
@@ -103,6 +111,8 @@ describe("Freehand unified colorful English footer bar", () => {
 			theme: trackingTheme,
 		});
 
+		assert.equal(gradientRgb.length, 9); // "✎Freehand" non-space chars
+		assert.notDeepEqual(gradientRgb[0], gradientRgb[gradientRgb.length - 1]);
 		assert.ok(usedColors.has("accent"));
 		assert.ok(usedColors.has("syntaxVariable"));
 		assert.ok(usedColors.has("syntaxKeyword"));

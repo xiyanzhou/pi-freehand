@@ -9,7 +9,7 @@ import { homedir } from "node:os";
 import { relative } from "node:path";
 import type { Model } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext, Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
-import { Box, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { Box, okhslColor, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import {
 	type AutoCompactionMode,
 	buildMeterBar,
@@ -97,6 +97,24 @@ function composeSplitRow(left: string, right: string, width: number): string {
 	return `${leftText}${" ".repeat(Math.max(1, width - leftW - visibleWidth(rightText)))}${rightText}`;
 }
 
+/** Render text with a smooth per-character OKHSL gradient (cyan → blue → violet → magenta). */
+function renderGradientText(text: string, theme: Theme): string {
+	if (typeof theme.style !== "function") return theme.fg("accent", theme.bold(text));
+	const chars = Array.from(text);
+	const lightness = theme.appearance === "light" ? 0.44 : 0.72;
+	const saturation = theme.appearance === "light" ? 0.8 : 0.85;
+	const startHue = 195;
+	const endHue = 335;
+	const denom = Math.max(1, chars.length - 1);
+	return chars
+		.map((ch, i) => {
+			if (ch === " ") return ch;
+			const hue = startHue + ((endHue - startHue) * i) / denom;
+			return theme.style(ch, { fg: okhslColor(hue, saturation, lightness), bold: true });
+		})
+		.join("");
+}
+
 function renderColoredBar(ratio: number | null, barColor: ThemeColor, theme: Theme): string {
 	const raw = buildMeterBar(ratio, 14);
 	const emptyIdx = raw.indexOf("░");
@@ -157,8 +175,8 @@ export function renderFreehandFooterLines(input: RenderFooterLineInput): string[
 	const m = state.meta;
 	const sep = theme.fg("borderMuted", " | ");
 
-	// Line 1: Freehand badge + path/branch/session (left) & provider/model/thinking (right)
-	const badge = theme.fg("accent", theme.bold("✎ Freehand"));
+	// Line 1: Freehand gradient badge + path/branch/session (left) & provider/model/thinking (right)
+	const badge = renderGradientText("✎ Freehand", theme);
 	let loc = theme.fg("syntaxVariable", shortenHomePath(input.cwd));
 	if (input.gitBranch) loc += ` ${theme.fg("success", `(${input.gitBranch})`)}`;
 	if (input.sessionName) loc += `${sep}${theme.fg("syntaxString", input.sessionName)}`;
@@ -279,15 +297,16 @@ export class FreehandChromeController {
 
 	private updateStatusBadge(ctx: ExtensionContext, state: FreehandFooterState): void {
 		const theme = ctx.ui.theme;
+		const badge = renderGradientText("✎ Freehand", theme);
 		const m = state.meta;
 		if (!m) {
-			ctx.ui.setStatus(STATUS_KEY, theme.fg("accent", theme.bold("✎ Freehand")));
+			ctx.ui.setStatus(STATUS_KEY, badge);
 			return;
 		}
 		const isEst = m.contextEstimate !== null;
 		const ctxTok = isEst ? m.contextEstimate! : m.lastContextTokens;
 		const { joined } = formatMetricSegments(m, ctxTok, m.contextWindow, isEst, theme);
-		ctx.ui.setStatus(STATUS_KEY, `${theme.fg("accent", theme.bold("✎ Freehand"))} ${theme.fg("borderMuted", "|")} ${joined}`);
+		ctx.ui.setStatus(STATUS_KEY, `${badge} ${theme.fg("borderMuted", "|")} ${joined}`);
 	}
 }
 
