@@ -35,6 +35,10 @@
       "./extensions/index.ts"
     ]
   },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org",
+    "access": "public"
+  },
   "engines": {
     "node": ">=22.19.0"
   },

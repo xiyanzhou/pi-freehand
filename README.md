@@ -11,7 +11,7 @@ Gives the model a compact (~120-word) general-purpose prompt, Pi's built-in `bas
 ## Install
 
 ```bash
-pi install git:github.com/xiyanzhou/pi-freehand
+pi install npm:pi-freehand
 ```
 
 Or try it for one session:

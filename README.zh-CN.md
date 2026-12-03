@@ -11,7 +11,7 @@
 ## 安装
 
 ```bash
-pi install git:github.com/xiyanzhou/pi-freehand
+pi install npm:pi-freehand
 ```
 
 临时试用一次：
