@@ -28,10 +28,11 @@ import { TranscriptManager } from "./transcript.ts";
 import type { AutoCompactionMode, FreehandSessionState, FreehandSettings } from "./types.ts";
 import {
 	EDIT_ENTRY_TYPE,
+	FreehandChromeController,
+	type FreehandFooterState,
 	openTranscriptInspector,
 	registerFreehandEntryRenderers,
 	REVERT_ENTRY_TYPE,
-	updateFreehandChrome,
 } from "./ui.ts";
 
 const STATE_ENTRY_TYPE = "freehand-state";
@@ -49,7 +50,7 @@ const SUBCOMMANDS: Array<{ value: string; description: string }> = [
 	{ value: "revert", description: "Revert transcript.jsonl to the last accepted snapshot" },
 	{ value: "reset", description: "Resync transcript.jsonl back to Pi's unedited branch" },
 	{ value: "compact", description: "Configure auto-compaction policy (off | overflow | on)" },
-	{ value: "widget", description: "Toggle the context meter bar widget (on | off)" },
+	{ value: "bar", description: "Toggle the unified English Freehand footer bar (on | off)" },
 	{ value: "prompt", description: "Inspect the current Freehand system prompt" },
 	{ value: "help", description: "Show /freehand command reference" },
 ];
@@ -93,6 +94,7 @@ export default function freehandExtension(pi: ExtensionAPI): void {
 	let toolsBeforeFreehand: string[] | undefined;
 	let manager: TranscriptManager | null = null;
 	let startupNarrowHandle: ReturnType<typeof setImmediate> | undefined;
+	const chrome = new FreehandChromeController();
 
 	// CLI flags: --freehand forces ON, --no-freehand forces OFF.
 	pi.registerFlag("freehand", {
@@ -107,6 +109,15 @@ export default function freehandExtension(pi: ExtensionAPI): void {
 	});
 
 	registerFreehandEntryRenderers(pi);
+
+	function getFooterState(): FreehandFooterState {
+		return {
+			enabled,
+			showBar: settings.showWidget,
+			autoCompaction: settings.autoCompaction,
+			meta: manager?.meta ?? null,
+		};
+	}
 
 	function getActiveFreehandToolNames(): string[] {
 		const known = new Set(pi.getAllTools().map((t) => t.name));
@@ -125,11 +136,7 @@ export default function freehandExtension(pi: ExtensionAPI): void {
 	}
 
 	function refreshChrome(ctx: ExtensionContext): void {
-		updateFreehandChrome(ctx, {
-			enabled,
-			showWidget: settings.showWidget,
-			meta: manager?.meta ?? null,
-		});
+		chrome.sync(ctx, getFooterState);
 	}
 
 	function ensureManager(ctx: ExtensionContext, loadFromDisk = false): TranscriptManager {
@@ -235,7 +242,7 @@ export default function freehandExtension(pi: ExtensionAPI): void {
 			`Active tools: ${pi.getActiveTools().join(", ") || "(none)"}`,
 			`Auto-compaction: ${settings.autoCompaction}`,
 			`Bash default timeout: ${settings.bashTimeoutSeconds > 0 ? `${settings.bashTimeoutSeconds}s` : "Pi default"}`,
-			`Meter widget: ${settings.showWidget ? "on" : "off"} · status line: ${settings.statusLine ? "on" : "off"}`,
+			`Freehand footer bar: ${settings.showWidget ? "on" : "off"} · status line: ${settings.statusLine ? "on" : "off"}`,
 		];
 
 		if (m) {
@@ -283,12 +290,14 @@ export default function freehandExtension(pi: ExtensionAPI): void {
 		const loadFromDisk = event.reason === "resume" || event.reason === "reload";
 		if (shouldEnable) {
 			activateFreehand(ctx, { notify: false, loadFromDisk });
-			// Re-apply after later-loaded extensions finish registering tools in session_start,
-			// preserving their tools in toolsBeforeFreehand for clean restoration on /freehand off.
+			// Re-apply after later-loaded extensions finish registering tools/footers in session_start:
+			// - narrows active tools to bash while preserving other extensions' tools for /freehand off
+			// - ensures our unified English Freehand footer replaces any other extension's footer
 			startupNarrowHandle = setImmediate(() => {
 				startupNarrowHandle = undefined;
 				if (enabled) {
 					enforceFreehandTools();
+					chrome.assertFooterOwnership(ctx, getFooterState);
 				}
 			});
 		} else {
@@ -302,8 +311,17 @@ export default function freehandExtension(pi: ExtensionAPI): void {
 			clearImmediate(startupNarrowHandle);
 			startupNarrowHandle = undefined;
 		}
+		chrome.dispose();
 		manager?.saveState();
 		manager = null;
+	});
+
+	pi.on("session_info_changed", () => {
+		if (enabled) chrome.requestRender();
+	});
+
+	pi.on("thinking_level_select", () => {
+		if (enabled) chrome.requestRender();
 	});
 
 	pi.on("session_tree", (_event, ctx) => {
@@ -490,7 +508,7 @@ export default function freehandExtension(pi: ExtensionAPI): void {
 	});
 
 	pi.registerCommand("freehand", {
-		description: "Control Freehand mode (on|off|status|meter|inspect|edit|revert|reset|compact|widget|prompt)",
+		description: "Control Freehand mode (on|off|status|meter|inspect|edit|revert|reset|compact|bar|prompt)",
 		getArgumentCompletions(prefix: string): AutocompleteItem[] | null {
 			const trimmed = prefix.trimStart();
 			if (trimmed.startsWith("compact ")) {
@@ -501,11 +519,16 @@ export default function freehandExtension(pi: ExtensionAPI): void {
 					.map((m) => ({ value: `compact ${m}`, label: `compact ${m}`, description: `Set auto-compaction to ${m}` }));
 				return items.length > 0 ? items : null;
 			}
-			if (trimmed.startsWith("widget ")) {
-				const sub = trimmed.slice("widget ".length);
+			if (trimmed.startsWith("bar ") || trimmed.startsWith("widget ")) {
+				const cmdPrefix = trimmed.startsWith("bar ") ? "bar " : "widget ";
+				const sub = trimmed.slice(cmdPrefix.length);
 				const items = ["on", "off"]
 					.filter((v) => v.startsWith(sub))
-					.map((v) => ({ value: `widget ${v}`, label: `widget ${v}`, description: `Turn meter widget ${v}` }));
+					.map((v) => ({
+						value: `${cmdPrefix}${v}`,
+						label: `${cmdPrefix}${v}`,
+						description: `Turn Freehand footer bar ${v}`,
+					}));
 				return items.length > 0 ? items : null;
 			}
 			const matches = SUBCOMMANDS.filter((c) => c.value.startsWith(trimmed)).map((c) => ({
@@ -630,16 +653,18 @@ export default function freehandExtension(pi: ExtensionAPI): void {
 					}
 					settings = { ...settings, autoCompaction: arg };
 					persistState();
+					refreshChrome(ctx);
 					ctx.ui.notify(`Freehand auto-compaction set to: ${arg}`, "info");
 					return;
 				}
 
+				case "bar":
 				case "widget": {
 					const next = arg === "on" ? true : arg === "off" ? false : !settings.showWidget;
 					settings = { ...settings, showWidget: next };
 					persistState();
 					refreshChrome(ctx);
-					ctx.ui.notify(`Freehand meter widget: ${next ? "ON" : "OFF"}`, "info");
+					ctx.ui.notify(`Freehand footer bar: ${next ? "ON" : "OFF"}`, "info");
 					return;
 				}
 

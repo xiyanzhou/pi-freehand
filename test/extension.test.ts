@@ -22,6 +22,7 @@ interface MockHarness {
 	notifications: Array<{ message: string; level: string }>;
 	statuses: Map<string, string | undefined>;
 	widgets: Map<string, unknown>;
+	footerFactory: unknown;
 	pi: any;
 	ctx: any;
 	emit(event: string, payload: any): Promise<any>;
@@ -37,6 +38,7 @@ function createMockHarness(cwd: string, sessionId: string): MockHarness {
 	const notifications: Array<{ message: string; level: string }> = [];
 	const statuses = new Map<string, string | undefined>();
 	const widgets = new Map<string, unknown>();
+	let footerFactory: unknown;
 	let activeTools = ["read", "bash", "edit", "write"];
 	const allTools = ["read", "bash", "edit", "write", "grep", "find", "ls"].map((name) => ({ name }));
 
@@ -87,9 +89,11 @@ function createMockHarness(cwd: string, sessionId: string): MockHarness {
 		},
 		sessionManager: {
 			getSessionId: () => sessionId,
+			getSessionName: () => undefined,
 			getBranch: () => entries,
 			buildSessionProjection: () => ({ messages: [] as AgentMessage[] }),
 		},
+		getContextUsage: () => ({ tokens: 0, contextWindow: 200_000, percent: 0 }),
 		ui: {
 			theme: {
 				fg: (_color: string, text: string) => text,
@@ -104,6 +108,9 @@ function createMockHarness(cwd: string, sessionId: string): MockHarness {
 			},
 			setWidget(key: string, val: unknown) {
 				widgets.set(key, val);
+			},
+			setFooter(factory: unknown) {
+				footerFactory = factory;
 			},
 		},
 	};
@@ -124,6 +131,9 @@ function createMockHarness(cwd: string, sessionId: string): MockHarness {
 		notifications,
 		statuses,
 		widgets,
+		get footerFactory() {
+			return footerFactory;
+		},
 		pi,
 		ctx,
 		async emit(event: string, payload: any) {
@@ -151,9 +161,11 @@ describe("pi-freehand extension lifecycle", () => {
 			const h = createMockHarness(root, "lifecycle-session-1");
 			await h.emit("session_start", { type: "session_start", reason: "startup" });
 
-			// Only Pi's native bash tool should be active!
+			// Only Pi's native bash tool should be active, with unified Freehand footer replacing default bars!
 			assert.deepEqual(h.activeTools, ["bash"]);
-			assert.ok(h.statuses.get("freehand")?.includes("freehand"));
+			assert.equal(typeof h.footerFactory, "function");
+			assert.equal(h.statuses.get("freehand"), undefined);
+			assert.equal(h.widgets.get("freehand-meter"), undefined);
 
 			// before_agent_start returns the ~200-word Freehand system prompt.
 			const startRes = await h.emit("before_agent_start", {
@@ -235,10 +247,11 @@ describe("pi-freehand extension lifecycle", () => {
 			const manualComp = await h.emit("session_before_compact", { reason: "manual" });
 			assert.equal(manualComp, undefined);
 
-			// Toggling Freehand OFF restores Pi's original tool set and clears UI chrome.
+			// Toggling Freehand OFF restores Pi's original tool set and default footer.
 			const cmd = h.commands.get("freehand");
 			await cmd.handler("off", h.ctx);
 			assert.deepEqual(h.activeTools, ["read", "bash", "edit", "write"]);
+			assert.equal(h.footerFactory, undefined);
 			assert.equal(h.statuses.get("freehand"), undefined);
 			assert.equal(await h.emit("before_agent_start", { systemPromptOptions: {} }), undefined);
 		} finally {

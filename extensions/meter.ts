@@ -139,10 +139,29 @@ export function getContextFillRatio(meta: FreehandMeta): number | null {
 	return Math.max(0, Math.min(1, current / meta.contextWindow));
 }
 
-/** Build a compact ASCII/Unicode bar (e.g. "████░░░░░░░░") for the TUI context meter widget. */
-export function buildMeterBar(ratio: number | null, width = 16): string {
+const PARTIAL_BLOCKS = ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉", "█"] as const;
+
+/** Format a fill ratio in [0, 1] as a concise percentage string (e.g. "0.5%", "4.2%", "24%"). */
+export function formatFillPercent(ratio: number | null): string | null {
+	if (ratio === null) return null;
+	const pct = Math.max(0, Math.min(100, ratio * 100));
+	if (pct === 0) return "0%";
+	if (pct < 10) return `${pct.toFixed(1)}%`;
+	return `${Math.round(pct)}%`;
+}
+
+/**
+ * Build a smooth Unicode progress bar using 1/8th-cell sub-blocks so even low fill ratios
+ * (e.g. 0.5% of a 1M context window) render with a subtle visible indicator.
+ */
+export function buildMeterBar(ratio: number | null, width = 14): string {
 	const safeWidth = Math.max(4, width);
-	if (ratio === null) return "░".repeat(safeWidth);
-	const filled = Math.max(0, Math.min(safeWidth, Math.round(ratio * safeWidth)));
-	return "█".repeat(filled) + "░".repeat(safeWidth - filled);
+	if (ratio === null || ratio <= 0) return "░".repeat(safeWidth);
+	const clamped = Math.min(1, ratio);
+	const totalEighths = Math.max(1, Math.round(clamped * safeWidth * 8));
+	const fullCells = Math.min(safeWidth, Math.floor(totalEighths / 8));
+	const remainder = fullCells < safeWidth ? totalEighths % 8 : 0;
+	const partial = remainder > 0 ? PARTIAL_BLOCKS[remainder]! : "";
+	const empty = Math.max(0, safeWidth - fullCells - (partial ? 1 : 0));
+	return "█".repeat(fullCells) + partial + "░".repeat(empty);
 }
