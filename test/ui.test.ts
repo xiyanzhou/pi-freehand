@@ -15,7 +15,7 @@ const mockTheme = {
 } as any;
 
 describe("Freehand unified colorful English footer bar", () => {
-	it("renders a 2-line colorful bar with | separators, full integers, and no cache/out clutter", () => {
+	it("renders a 2-line colorful bar with | separators, 1-decimal k/M counts, and no cache/out/time/mode clutter", () => {
 		const startedAt = 1_000;
 		const meta = createInitialMeta(1_000_000, startedAt);
 		recordTurnUsage(
@@ -49,7 +49,6 @@ describe("Freehand unified colorful English footer bar", () => {
 			availableProviderCount: 2,
 			extensionStatuses: new Map([["freehand", "duplicate-should-be-ignored"]]),
 			fallbackContextTokens: 0,
-			nowMs: startedAt + 72_000,
 			state: {
 				enabled: true,
 				showBar: true,
@@ -64,9 +63,9 @@ describe("Freehand unified colorful English footer bar", () => {
 		assert.ok(lines[0]!.includes("(main) | refactor"));
 		assert.ok(lines[0]!.includes("(provider-a) test-model • max"));
 
-		assert.ok(lines[1]!.includes("4,700/1,000,000 (0.5%) | turn 5 | total 4,700 | $0.003 | 1.2m | 2 edits"));
-		assert.ok(lines[1]!.includes("self-ctx"));
-		assert.equal(/cache|uncached|\bout\b/i.test(lines[1]!), false);
+		assert.ok(lines[1]!.includes("4.7k/1.0M (0.5%) | turn 5 | total 4.7k | $0.003 | 2 edits"));
+		assert.equal(/cache|uncached|\bout\b|self-ctx|overflow-ctx|auto-compact/i.test(lines[1]!), false);
+		assert.equal(/\d+\.\dm\b/.test(lines[1]!), false);
 		assert.equal(/[\u4e00-\u9fff]/.test(lines.join("\n")), false);
 		for (const line of lines) {
 			assert.ok(visibleWidth(line) <= 120);
@@ -100,7 +99,6 @@ describe("Freehand unified colorful English footer bar", () => {
 			availableProviderCount: 2,
 			extensionStatuses: new Map(),
 			fallbackContextTokens: 0,
-			nowMs: 61_000,
 			state: { enabled: true, showBar: true, autoCompaction: "off", meta },
 			theme: trackingTheme,
 		});
@@ -129,7 +127,6 @@ describe("Freehand unified colorful English footer bar", () => {
 			availableProviderCount: 3,
 			extensionStatuses: new Map([["other-ext", "online"]]),
 			fallbackContextTokens: 0,
-			nowMs: 61_000,
 			state: {
 				enabled: true,
 				showBar: true,

@@ -42,9 +42,14 @@ export interface RenderFooterLineInput {
 	availableProviderCount: number;
 	extensionStatuses: ReadonlyMap<string, string>;
 	fallbackContextTokens: number;
-	nowMs?: number;
 	state: FreehandFooterState;
 	theme: Theme;
+}
+
+function formatUiTokens(tokens: number): string {
+	if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
+	if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1)}k`;
+	return String(Math.round(tokens));
 }
 
 function fillColor(ratio: number | null): "error" | "warning" | "accent" {
@@ -105,7 +110,6 @@ function formatMetricSegments(
 	ctxTokens: number,
 	windowTokens: number | null,
 	isEst: boolean,
-	nowMs: number,
 	theme: Theme,
 ): { barColor: "error" | "warning" | "accent"; joined: string } {
 	const ratio = windowTokens && windowTokens > 0 ? Math.max(0, Math.min(1, ctxTokens / windowTokens)) : null;
@@ -113,8 +117,8 @@ function formatMetricSegments(
 	const barColor = fillColor(ratio);
 	const sep = theme.fg("borderMuted", " | ");
 
-	const tokText = `${isEst ? "~" : ""}${formatInt(ctxTokens)}`;
-	const winPart = windowTokens ? theme.fg("muted", `/${formatInt(windowTokens)}`) : "";
+	const tokText = `${isEst ? "~" : ""}${formatUiTokens(ctxTokens)}`;
+	const winPart = windowTokens ? theme.fg("muted", `/${formatUiTokens(windowTokens)}`) : "";
 	const pctPart = pctStr ? ` ${theme.fg(ratio !== null && ratio >= 0.6 ? barColor : "syntaxVariable", `(${pctStr})`)}` : "";
 	let ctxSeg = `${renderColoredBar(ratio, barColor, theme)} ${theme.fg(barColor, theme.bold(tokText))}${winPart}${pctPart}`;
 
@@ -126,14 +130,12 @@ function formatMetricSegments(
 	const turn = meta?.turn ?? 0;
 	const totIn = meta?.inputTokens ?? 0;
 	const costUsd = meta?.costUsd ?? 0;
-	const mins = meta ? Math.max(0, (nowMs - meta.startedAt) / 60_000) : 0;
 
 	const segs = [
 		ctxSeg,
 		`${theme.fg("dim", "turn ")}${theme.fg("syntaxKeyword", theme.bold(String(turn)))}`,
-		`${theme.fg("dim", "total ")}${theme.fg("syntaxVariable", formatInt(totIn))}`,
+		`${theme.fg("dim", "total ")}${theme.fg("syntaxVariable", formatUiTokens(totIn))}`,
 		theme.fg(costUsd >= 1 ? "warning" : "success", theme.bold(`$${costUsd.toFixed(costUsd >= 10 ? 2 : 3)}`)),
-		theme.fg("syntaxString", `${mins.toFixed(1)}m`),
 	];
 
 	if (meta && meta.transcriptEdits > 0) {
@@ -148,12 +150,11 @@ function formatMetricSegments(
 
 /**
  * Pure renderer for the unified colorful 2-line English Freehand TUI footer bar.
- * Uses `|` separators, full-precision integers, and rich Pi theme colors (omitting cache & out).
+ * Uses `|` separators, 1-decimal k/M token counts, and rich Pi theme colors.
  */
 export function renderFreehandFooterLines(input: RenderFooterLineInput): string[] {
 	const { width, theme, state } = input;
 	const m = state.meta;
-	const nowMs = input.nowMs ?? Date.now();
 	const sep = theme.fg("borderMuted", " | ");
 
 	// Line 1: Freehand badge + path/branch/session (left) & provider/model/thinking (right)
@@ -176,20 +177,13 @@ export function renderFreehandFooterLines(input: RenderFooterLineInput): string[
 	}
 	const line1 = composeSplitRow(line1Left, line1Right, width);
 
-	// Line 2: colorful two-tone meter + ctx/window (%) | turn | total | cost | elapsed | edits   mode
+	// Line 2: colorful two-tone meter + ctx/window (%) | turn | total | cost | edits
 	const windowTokens = m?.contextWindow ?? input.model?.contextWindow ?? null;
 	const isEst = m?.contextEstimate !== null && m?.contextEstimate !== undefined;
 	const ctxTokens = isEst ? m!.contextEstimate! : m && m.lastContextTokens > 0 ? m.lastContextTokens : input.fallbackContextTokens;
-	const { joined } = formatMetricSegments(m, ctxTokens, windowTokens, isEst, nowMs, theme);
+	const { joined } = formatMetricSegments(m, ctxTokens, windowTokens, isEst, theme);
 
-	const modeBadge =
-		state.autoCompaction === "off"
-			? theme.fg("success", theme.bold("self-ctx"))
-			: state.autoCompaction === "overflow"
-				? theme.fg("warning", theme.bold("overflow-ctx"))
-				: theme.fg("muted", "auto-compact");
-
-	const line2 = composeSplitRow(joined, modeBadge, width);
+	const line2 = truncateToWidth(joined, width, theme.fg("dim", "…"));
 	const lines = [line1, line2];
 
 	// Preserve statuses published by other extensions.
@@ -292,7 +286,7 @@ export class FreehandChromeController {
 		}
 		const isEst = m.contextEstimate !== null;
 		const ctxTok = isEst ? m.contextEstimate! : m.lastContextTokens;
-		const { joined } = formatMetricSegments(m, ctxTok, m.contextWindow, isEst, Date.now(), theme);
+		const { joined } = formatMetricSegments(m, ctxTok, m.contextWindow, isEst, theme);
 		ctx.ui.setStatus(STATUS_KEY, `${theme.fg("accent", theme.bold("✎ Freehand"))} ${theme.fg("borderMuted", "|")} ${joined}`);
 	}
 }
@@ -320,7 +314,7 @@ export function registerFreehandEntryRenderers(pi: ExtensionAPI): void {
 			const pct = Math.round(((d.tokensAfterEst - d.tokensBefore) / d.tokensBefore) * 100);
 			const sign = pct > 0 ? "+" : "";
 			tokPart =
-				` | ~${formatInt(d.tokensBefore)} → ~${formatInt(d.tokensAfterEst)} ` +
+				` | ~${formatUiTokens(d.tokensBefore)} → ~${formatUiTokens(d.tokensAfterEst)} ` +
 				theme.fg(pct < 0 ? "success" : pct > 0 ? "warning" : "muted", theme.bold(`(${sign}${pct}%)`));
 		}
 		const rangePart = d.ranges.length > 0 ? theme.fg("dim", ` [${d.ranges.map(([s, e]) => `${s}..${e}`).join(", ")}]`) : "";
