@@ -21,31 +21,6 @@ Mainstream coding-agent harnesses wrap frontier models in heavy scaffolding: lon
 > [!NOTE]
 > Freehand shines with **frontier reasoning models** (e.g., Claude Opus / GPT-6 / Gemini 4 / DeepSeek V4 Pro class). For smaller or weaker models, toggle back to standard Pi anytime with `/freehand off` or `Ctrl+Alt+F`.
 
-### Features & Engineering Optimizations
-
-- **~200-word deterministic system prompt**: Purely descriptive of the runtime loop with zero behavioral rules or workflow templates. Byte-identical across turns so provider prompt caches stay warm.
-- **Reuses Pi's native built-in `bash` tool**: Zero redundant shell reimplementation. Keeps Pi's native `timeout` parameter, process termination, output truncation, TUI streaming, and full compatibility with other Pi extensions (e.g., `pi-zh-cn`, SSH/sandbox wrappers). Only `bash` is active in Freehand mode; toggling OFF restores your exact previous toolset.
-- **Append-only JSONL editable context (`transcript.jsonl`) with range replacement**:
-  - Instead of asking the model to rewrite multi-megabyte JSON arrays in place (which frequently breaks quotes/brackets on long tasks), `transcript.jsonl` stores one compact JSON object with a monotonically increasing integer `id` per line.
-  - To prune or summarize entries `15..28`, the model simply appends **one line** (`O(appended bytes)` — zero full-file rewrites!):
-    ```bash
-    echo '{"replaces":[15,28],"role":"user","content":"Summary of turns 15-28: fixed parser cache bug; tests pass."}' >> /path/to/transcript.jsonl
-    ```
-  - **Single `toolResult` shorthand**: `{"replaces":[15,15],"content":"Build succeeded (0 warnings)."}` automatically inherits `role`, `toolCallId`, and `toolName` so tool pairing stays valid.
-  - **Drop shorthand**: Omit `content` (`{"replaces":[15,28]}`) to delete entries outright.
-  - **Image viewing shorthand**: Append `{"role":"user","content":[{"type":"image","path":"screenshot.png"}]}` (or base64 `data` + `mimeType`, OpenAI `input_image`, or Anthropic `source`).
-  - **Token-saving sidecar metadata**: Opaque `thinkingSignature` / `thoughtSignature` blobs, `usage`, and tool `details` are stripped from `transcript.jsonl` into `.state/meta-by-id.json` and losslessly reattached to untouched entries before API calls — keeping `transcript.jsonl` lean while preserving prompt caching and reasoning continuity.
-  - **Crash-proof validation & auto-revert**: Pre-flight `toolCall`/`toolResult` pairing checks reject broken appends and truncate only the invalid tail; if an API call still rejects an edited transcript, `pi-freehand` automatically reverts to `.state/transcript.last_good.json`.
-  - **Strict role-alternation safety**: Coalesces adjacent user messages at provider projection time for strict endpoints (Anthropic, DeepSeek Reasoner) without altering earlier cached prefixes.
-- **Cache-aware per-turn resource meter (`cache_read` / `cache_write` split)**:
-  - Appended as a compact one-liner after every turn:
-    ```text
-    [harness] turn 4 | ctx 58,420/200,000 (cache_read 54,200, cache_write 3,900, uncached 320) | total in 182,400 (read 148,100, write 32,800) out 4,120 | $0.241 | 2.6m
-    ```
-  - Exposing `cache_read` and `cache_write` explicitly lets frontier models immediately see prompt-cache economics and prune noisy tail outputs rather than invalidating a warm cached prefix.
-- **Model-managed memory (auto-compaction OFF by default)**: Suppresses Pi's automatic threshold/overflow compaction by default while keeping manual `/compact` working (configurable to `off | overflow | on`).
-- **Native Pi TUI polish**: Footer status badge (`✎ freehand`), optional visual context fill bar widget, collapsible durable cards when the model curates context or views images, and an interactive `/freehand inspect` viewer.
-
 ### Installation
 
 ```bash
@@ -143,31 +118,6 @@ npm run check   # TypeScript typecheck + Node test suite
 
 > [!NOTE]
 > Freehand 模式最适合**前沿推理模型**（如 Claude Opus / GPT-6 / Gemini 4 / DeepSeek V4 Pro 等）。使用较弱或小参数模型时，可随时通过 `/freehand off` 或 `Ctrl+Alt+F` 切回标准 Pi 模式。
-
-### 核心特性与效率优化
-
-- **约 200 词极简系统提示词（零行为规则）**：只客观说明运行循环、编辑方式与仪表盘格式，不夹带任何冗长模板。系统提示词跨轮次完全确定性不变，保障 Prompt Cache 稳定命中。
-- **直接复用 Pi 原生内置 `bash` 工具**：不重复造轮子，完全保留 Pi 原生 `bash` 的动态 `timeout` 参数、进程终止、输出截断与流式渲染，与 `pi-zh-cn`、SSH/沙箱等其他插件零冲突。开启 Freehand 时只激活 `bash`，关闭时无损恢复原来的全部工具集。
-- **追加式 JSONL 可编辑上下文（`transcript.jsonl` + 区间替换 `replaces: [start, end]`）**：
-  - 彻底告别在几 MB 历史记录上原地重写整个 JSON 数组（容易改坏引号、换行或漏括号而浪费轮次）。`transcript.jsonl` 每行一条带递增整数 `id` 的精简 JSON。
-  - 模型想把第 15～28 轮的冗长排查日志压成摘要，只需往文件末尾 **追加一行 JSON**（`O(追加字节数)`，完全不重写前文）：
-    ```bash
-    echo '{"replaces":[15,28],"role":"user","content":"15-28 轮排查总结：定位并修复了缓存键冲突，测试全部通过。"}' >> /path/to/transcript.jsonl
-    ```
-  - **单条 `toolResult` 快捷裁剪**：写 `{"replaces":[15,15],"content":"构建成功（0 警告）"}` 时若省略 `role`，自动继承原条目的 `toolCallId` 与 `toolName`，绝不破坏工具调用配对。
-  - **直接丢弃区间**：省略 `content`（`{"replaces":[15,28]}`）即可直接移除该区间。
-  - **快捷看图**：追加 `{"role":"user","content":[{"type":"image","path":"screenshot.png"}]}` 即可在下一轮看到本地图片（同样兼容 base64 `data` + `mimeType`、OpenAI `input_image`、Anthropic `source` 格式）。
-  - **Sidecar 元数据剥离**：体积庞大的加密 `thinkingSignature` / `thoughtSignature`、`usage`、`details` 存放在 `.state/meta-by-id.json`，不写入 `transcript.jsonl`，减少模型查看日志时的 Token 消耗，同时在发往模型前对未修改条目无损还原，保持缓存和推理连续性。
-  - **防崩校验 + 自动回滚**：发请求前先校验 JSON 合法性与 `toolCall`/`toolResult` 配对，出错只截断刚追加的无效尾部、绝不破坏历史；即使上游 API 拒收修改后的上下文，也会自动回滚到 `.state/transcript.last_good.json` 并告知模型原因。
-  - **严格交替角色兼容**：发往模型前自动合并相邻的 `user` 消息，完美兼容 DeepSeek Reasoner、Anthropic 等对角色交替有严格要求的接口，同时不破坏已缓存前缀。
-- **缓存感知单行 Meter（明确拆分 `cache_read` 与 `cache_write`）**：
-  - 每轮结束后自动追加一行极简遥测：
-    ```text
-    [harness] turn 4 | ctx 58,420/200,000 (cache_read 54,200, cache_write 3,900, uncached 320) | total in 182,400 (read 148,100, write 32,800) out 4,120 | $0.241 | 2.6m
-    ```
-  - 把本轮与累计的 `cache_read`（缓存命中）和 `cache_write`（新建缓存）拆开展示，前沿模型一眼就能看出“改前面会打穿缓存”，从而自觉优先裁剪尾部刚产生的脏数据，直接省下真金白银的 API 账单。
-- **默认关闭自动压缩（由模型自管理记忆）**：默认拦截 Pi 的阈值/溢出自动压缩，仍保留手动 `/compact`（支持通过配置或命令切换 `off | overflow | on`）。
-- **原生 Pi TUI 体验**：底部状态徽章（`✎ freehand`）、可选的上下文进度条 Widget、模型裁剪上下文或看图时的折叠卡片，以及 `/freehand inspect` 交互式上下文浏览器。
 
 ### 安装
 
