@@ -255,9 +255,10 @@ export default function freehandExtension(pi: ExtensionAPI): void {
 					if (ctx.hasUI) ctx.ui.notify("Freehand: some saved images are unavailable. Using text placeholders.", "warning");
 				},
 			});
-			if (!loadFromDisk || !manager.loadExistingState(ctx.model)) {
-				manager.resetFromMessages(getBranchMessages(ctx));
-			}
+			const branch = getBranchMessages(ctx);
+			// A branch shorter than what was last synced was rolled back while no Freehand process was watching.
+			const loaded = loadFromDisk && manager.loadExistingState(ctx.model) && branch.length >= manager.meta.sourceWatermark;
+			if (!loaded) manager.resetFromMessages(branch);
 		} else {
 			manager.configure({ cwd: ctx.cwd, contextWindow: ctx.model?.contextWindow ?? null });
 		}
@@ -342,7 +343,8 @@ export default function freehandExtension(pi: ExtensionAPI): void {
 					: (persisted?.enabled ?? settings.enabledByDefault);
 
 		if (shouldEnable) {
-			activate(ctx, { loadFromDisk: event.reason === "resume" || event.reason === "reload" });
+			// "startup" covers `pi -c`, `pi --session` and hosts that reopen a session over RPC. A new session has no saved state.
+			activate(ctx, { loadFromDisk: event.reason === "startup" || event.reason === "resume" || event.reason === "reload" });
 			startupHandle = setImmediate(() => {
 				startupHandle = undefined;
 				if (enabled) {
