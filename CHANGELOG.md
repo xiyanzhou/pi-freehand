@@ -11,6 +11,7 @@
 
 ### Fixed
 
+- Reopening a session in a new Pi process (`pi -c`, `pi --session`, or a host that drives Pi over RPC) keeps the transcript edits and meter totals. It used to rebuild `transcript.jsonl` from Pi's branch and drop them.
 - Deleting or overwriting a local image no longer breaks curated context or changes earlier attachments. Freehand saves session copies and skips images removed by transcript edits.
 
 ## [0.1.0] - 2026-12-04

@@ -287,6 +287,41 @@ describe("pi-freehand extension lifecycle", () => {
 		assert.deepEqual(await h.emit("session_before_compact", { reason: "threshold" }), { cancel: true });
 	});
 
+	for (const { name, kept, branch } of [
+		{ name: "keeps transcript edits when a new process reopens the session", kept: true, branch: 3 },
+		{ name: "resyncs instead when the session was rolled back in the meantime", kept: false, branch: 1 },
+	]) {
+		it(name, async (t) => {
+			const root = mkdtempSync(join(tmpdir(), "pi-freehand-reopen-"));
+			const prevAgentDir = process.env.PI_CODING_AGENT_DIR;
+			process.env.PI_CODING_AGENT_DIR = join(root, "agent-dir");
+			t.after(() => {
+				if (prevAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+				else process.env.PI_CODING_AGENT_DIR = prevAgentDir;
+				rmSync(root, { recursive: true, force: true });
+			});
+			const messages: UserMessage[] = [1, 2, 3].map((n) => ({ role: "user", content: `message ${n}`, timestamp: n * 1000 }));
+			const first = createMockHarness(root, "reopened-session");
+			await first.emit("session_start", { type: "session_start", reason: "startup" });
+			await first.emit("context", { type: "context", messages });
+			const transcript = join(process.env.PI_CODING_AGENT_DIR, "freehand", "sessions", "reopened-session", "transcript.jsonl");
+			appendFileSync(transcript, '{"replaces":[0,0],"content":"SUMMARY"}\n');
+			await first.emit("context", { type: "context", messages });
+			await first.emit("session_shutdown", { type: "session_shutdown", reason: "quit" });
+
+			const second = createMockHarness(root, "reopened-session");
+			const stored = messages.slice(0, branch);
+			second.ctx.sessionManager.buildSessionProjection = () => ({ messages: stored });
+			await second.emit("session_start", { type: "session_start", reason: "startup" });
+			const next: UserMessage = { role: "user", content: "next", timestamp: 9000 };
+			const { messages: sent } = await second.emit("context", { type: "context", messages: [...stored, next] });
+			const text = JSON.stringify(sent);
+			assert.equal(text.includes("SUMMARY"), kept);
+			assert.equal(text.includes("message 1"), !kept);
+			assert.ok(text.includes("next"));
+		});
+	}
+
 	it("respects --no-freehand CLI flag and reverts transcript on API error after pending edit", async () => {
 		const root = mkdtempSync(join(tmpdir(), "pi-freehand-ext2-"));
 		const prevAgentDir = process.env.PI_CODING_AGENT_DIR;
